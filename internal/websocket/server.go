@@ -74,8 +74,8 @@ func NewWebSocketServer(
 		cdpResultManager:         cdpResultManager,
 		// 配置WebSocket升级器，设置读写缓冲区大小和来源检查函数
 		upgrader: websocket.Upgrader{
-			ReadBufferSize:  1024,  // 读缓冲区大小为1024字节
-			WriteBufferSize: 1024,  // 写缓冲区大小为1024字节
+			ReadBufferSize:  1024, // 读缓冲区大小为1024字节
+			WriteBufferSize: 1024, // 写缓冲区大小为1024字节
 			CheckOrigin: func(r *http.Request) bool {
 				return true // 允许所有来源的连接（生产环境应该进行来源验证）
 			},
@@ -89,7 +89,7 @@ func NewWebSocketServer(
 // r: HTTP请求对象，包含请求信息和响应写入器
 func (ws *WebSocketServer) HandleWebSocket(r *ghttp.Request) {
 	g.Log().Infof(r.GetCtx(), "收到WebSocket连接请求: remote_addr=%s", r.RemoteAddr)
-	
+
 	// 使用升级器将HTTP连接升级为WebSocket连接
 	conn, err := ws.upgrader.Upgrade(r.Response.Writer, r.Request, nil)
 
@@ -101,8 +101,8 @@ func (ws *WebSocketServer) HandleWebSocket(r *ghttp.Request) {
 
 	// 创建客户端连接对象（此时nodeID还未确定，需要等待客户端发送login消息后才能确定）
 	client := &Client{
-		conn:     conn,                    // WebSocket连接对象
-		server:   ws,                      // 所属服务器实例
+		conn:     conn,                   // WebSocket连接对象
+		server:   ws,                     // 所属服务器实例
 		sendChan: make(chan []byte, 256), // 发送消息通道，容量为256
 	}
 
@@ -362,8 +362,8 @@ func (c *Client) handleLoginMessage(message []byte) {
 	// 创建节点实体对象
 	node := &entity.Node{
 		NodeType:  loginMsg.Data.NodeType,  // 节点类型
-		NodeID:    loginMsg.Data.NodeID,   // 节点ID
-		NodeName:  loginMsg.Data.NodeName, // 节点名称
+		NodeID:    loginMsg.Data.NodeID,    // 节点ID
+		NodeName:  loginMsg.Data.NodeName,  // 节点名称
 		NodeToken: loginMsg.Data.NodeToken, // 节点令牌
 	}
 
@@ -376,10 +376,10 @@ func (c *Client) handleLoginMessage(message []byte) {
 	response := entity.WSLoginResponse{
 		Type: consts.MsgTypeLogin,
 		Data: entity.LoginResponse{
-			Success: true,                    // 登录成功
-			Message: "login success!",         // 成功消息
-			Error:   "",                       // 无错误
-			NodeID:  loginMsg.Data.NodeID,    // 返回节点ID
+			Success: true,                 // 登录成功
+			Message: "login success!",     // 成功消息
+			Error:   "",                   // 无错误
+			NodeID:  loginMsg.Data.NodeID, // 返回节点ID
 		},
 	}
 
@@ -472,11 +472,11 @@ func (c *Client) handleCDPMessage(message []byte) {
 		result := &entity.CDPResult{
 			Type:    cdpMsg.Data.Type,    // CDP命令类型
 			ID:      cdpMsg.Data.ID,      // CDP命令ID
-			Success: cdpMsg.Data.Success,  // 执行是否成功
-			Data:    cdpMsg.Data.Data,     // 返回数据
+			Success: cdpMsg.Data.Success, // 执行是否成功
+			Data:    cdpMsg.Data.Data,    // 返回数据
 		}
 
-		c.server.cdpResultManager.AddResult(c.nodeID, cdpMsg.Data.ID, result)
+		c.server.cdpResultManager.AddResult(cdpMsg.Data.ID, result)
 	}
 }
 

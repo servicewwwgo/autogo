@@ -17,11 +17,10 @@ import (
 // 支持HTTP服务器等待结果和WebSocket服务器添加结果的异步通信模式
 // 使用通道机制实现结果的异步通知，支持超时等待
 type CDPResultManager struct {
-	// results 是结果映射表，采用两级映射结构
-	// 第一层key为node_id（节点ID），第二层key为id（命令ID），value为CDP命令执行结果
+	// results 是结果映射表，key为id（命令ID），value为CDP命令执行结果
 	// 用于存储已完成的CDP命令执行结果
-	results map[string]map[string]*entity.CDPResult
-	// waiters 是等待通道映射表，key为node_id+id的组合字符串，value为等待结果的通道
+	results map[string]*entity.CDPResult
+	// waiters 是等待通道映射表，key为id（命令ID），value为等待结果的通道
 	// 当HTTP服务器等待结果时，会创建一个通道并注册到waiters中
 	// 当WebSocket服务器添加结果时，会通过对应的通道通知等待者
 	waiters map[string]chan *entity.CDPResult
@@ -34,66 +33,60 @@ type CDPResultManager struct {
 // 初始化空的结果映射表和等待通道映射表，返回的实例可以立即使用
 func NewCDPResultManager() *CDPResultManager {
 	return &CDPResultManager{
-		results: make(map[string]map[string]*entity.CDPResult),
+		results: make(map[string]*entity.CDPResult),
 		waiters: make(map[string]chan *entity.CDPResult),
 	}
 }
 
 // AddResult 添加CDP命令执行结果
 // 存储结果到映射表中，同时检查是否有等待者，如果有则通过通道通知等待者
-// nodeID: 节点ID，标识结果所属的节点
 // id: 命令ID，标识结果所属的CDP命令
 // result: 包含CDP命令执行结果的实体对象
-func (crm *CDPResultManager) AddResult(nodeID string, id string, result *entity.CDPResult) {
+func (crm *CDPResultManager) AddResult(id string, result *entity.CDPResult) {
 	crm.mu.Lock()
 	defer crm.mu.Unlock()
 
-	// 如果节点映射不存在，创建它
-	if _, exists := crm.results[nodeID]; !exists {
-		crm.results[nodeID] = make(map[string]*entity.CDPResult)
-	}
 	// 存储结果
-	crm.results[nodeID][id] = result
-	g.Log().Infof(crm.getCtx(), "CDP执行结果已添加: node_id=%s, id=%s, success=%v", nodeID, id, result.Success)
+	crm.results[id] = result
+	g.Log().Infof(crm.getCtx(), "CDP执行结果已添加: id=%s, success=%v", id, result.Success)
 
 	// 如果有等待者，通知等待者
-	if waiter, exists := crm.waiters[nodeID+id]; exists {
+	if waiter, exists := crm.waiters[id]; exists {
 		select {
 		case waiter <- result:
 			// 成功发送结果到等待通道
 		default:
 			// 通道已满，记录警告（这种情况理论上不应该发生，因为通道容量为1）
-			g.Log().Warningf(crm.getCtx(), "等待通道已满，无法通知等待者: node_id=%s, id=%s", nodeID, id)
+			g.Log().Warningf(crm.getCtx(), "等待通道已满，无法通知等待者: id=%s", id)
 		}
 		// 清理等待通道，避免重复通知
-		delete(crm.waiters, nodeID+id)
+		delete(crm.waiters, id)
 	}
 }
 
 // WaitResult 等待CDP命令执行结果（带超时机制）
 // 首先检查是否已有结果，如果有则直接返回；如果没有，则创建等待通道并等待结果
 // 如果在超时时间内收到结果则返回结果，如果超时则返回错误
-// nodeID: 节点ID，标识要等待的结果所属的节点
 // id: 命令ID，标识要等待的结果所属的CDP命令
 // timeout: 超时时间，如果在此时间内未收到结果，将返回超时错误
 // 返回值: 第一个是CDP执行结果（如果成功），第二个是错误信息（如果超时或失败）
-func (crm *CDPResultManager) WaitResult(nodeID string, id string, timeout time.Duration) (*entity.CDPResult, error) {
+func (crm *CDPResultManager) WaitResult(id string, timeout time.Duration) (*entity.CDPResult, error) {
 
 	// 先检查是否已有结果，避免不必要的等待
-	result, exists := crm.GetResult(nodeID, id)
+	result, exists := crm.GetResult(id)
 
 	if exists {
-		g.Log().Infof(crm.getCtx(), "CDP执行结果已存在: node_id=%s, id=%s", nodeID, id)
-		crm.RemoveResult(nodeID, id)
+		g.Log().Infof(crm.getCtx(), "CDP执行结果已存在: id=%s", id)
+		crm.RemoveResult(id)
 		return result, nil
 	}
 
 	// 创建等待通道
 	crm.mu.Lock()
-	waiter, exists := crm.waiters[nodeID+id]
+	waiter, exists := crm.waiters[id]
 	if !exists {
 		waiter = make(chan *entity.CDPResult, 1)
-		crm.waiters[nodeID+id] = waiter
+		crm.waiters[id] = waiter
 	}
 	crm.mu.Unlock()
 
@@ -105,55 +98,44 @@ func (crm *CDPResultManager) WaitResult(nodeID string, id string, timeout time.D
 	select {
 	case result := <-waiter:
 		// 收到结果，删除结果映射表中的对应结果（结果已被等待者获取）
-		g.Log().Infof(crm.getCtx(), "收到CDP执行结果: node_id=%s, id=%s, success=%v", nodeID, id, result.Success)
-		crm.RemoveResult(nodeID, id)
+		g.Log().Infof(crm.getCtx(), "收到CDP执行结果: id=%s, success=%v", id, result.Success)
+		crm.RemoveResult(id)
 		return result, nil
 	case <-ctx.Done():
 		// 超时，清理等待通道并返回错误
 		crm.mu.Lock()
-		delete(crm.waiters, nodeID+id)
+		delete(crm.waiters, id)
 		crm.mu.Unlock()
-		g.Log().Warningf(crm.getCtx(), "等待CDP执行结果超时: node_id=%s, id=%s, timeout=%v", nodeID, id, timeout)
-		return nil, fmt.Errorf("等待CDP执行结果超时: node_id=%s, id=%s", nodeID, id)
+		g.Log().Warningf(crm.getCtx(), "等待CDP执行结果超时: id=%s, timeout=%v", id, timeout)
+		return nil, fmt.Errorf("等待CDP执行结果超时: id=%s", id)
 	}
 }
 
 // GetResult 获取CDP命令执行结果（不等待，立即返回）
 // 如果结果存在则返回结果和true，如果不存在则返回nil和false
-// nodeID: 节点ID，标识要查询的结果所属的节点
 // id: 命令ID，标识要查询的结果所属的CDP命令
 // 返回值: 第一个是CDP执行结果（如果存在），第二个是是否存在标志（true表示存在，false表示不存在）
-func (crm *CDPResultManager) GetResult(nodeID string, id string) (*entity.CDPResult, bool) {
+func (crm *CDPResultManager) GetResult(id string) (*entity.CDPResult, bool) {
 	crm.mu.RLock()
 	defer crm.mu.RUnlock()
 
 	// 检查结果是否存在
-	if nodeResults, nodeExists := crm.results[nodeID]; nodeExists {
-		// 检查命令ID是否存在
-		if result, exists := nodeResults[id]; exists {
-			return result, true
-		}
+	if result, exists := crm.results[id]; exists {
+		return result, true
 	}
 
 	return nil, false
 }
 
-// RemoveResult 移除指定节点和命令ID的CDP执行结果
-// 如果删除后节点下没有结果了，则同时删除节点映射
-// nodeID: 节点ID，标识要移除的结果所属的节点
+// RemoveResult 移除指定命令ID的CDP执行结果
 // id: 命令ID，标识要移除的结果所属的CDP命令
-func (crm *CDPResultManager) RemoveResult(nodeID string, id string) {
+func (crm *CDPResultManager) RemoveResult(id string) {
 	crm.mu.Lock()
 	defer crm.mu.Unlock()
 
-	delete(crm.results[nodeID], id)
+	delete(crm.results, id)
 
-	// 如果节点下没有结果了，删除节点映射，避免内存泄漏
-	if len(crm.results[nodeID]) == 0 {
-		delete(crm.results, nodeID)
-	}
-
-	g.Log().Infof(crm.getCtx(), "CDP执行结果已移除: node_id=%s, id=%s", nodeID, id)
+	g.Log().Infof(crm.getCtx(), "CDP执行结果已移除: id=%s", id)
 }
 
 // CleanExpiredResults 清理过期的CDP执行结果
@@ -190,7 +172,7 @@ func (crm *CDPResultManager) Cleanup() {
 	}
 
 	// 清空结果映射表
-	crm.results = make(map[string]map[string]*entity.CDPResult)
+	crm.results = make(map[string]*entity.CDPResult)
 	g.Log().Infof(crm.getCtx(), "CDP执行结果管理器已清理")
 }
 

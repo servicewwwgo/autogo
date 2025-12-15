@@ -32,7 +32,7 @@ func New() *sCDP {
 // 返回值: res是CDP命令执行结果响应，包含命令执行结果；err是错误信息（如果有）
 func (s *sCDP) CDP(ctx context.Context, req *v1.CDPReq) (res *v1.CDPRes, err error) {
 	g.Log().Infof(ctx, "开始执行CDP命令: node_id=%s, type=%s, id=%s", req.NodeID, req.Type, req.ID)
-	
+
 	// 从服务层获取节点管理器实例
 	nodeManager := service.GetNodeManager()
 
@@ -72,7 +72,7 @@ func (s *sCDP) CDP(ctx context.Context, req *v1.CDPReq) (res *v1.CDPRes, err err
 	g.Log().Infof(ctx, "开始等待CDP命令执行结果: node_id=%s, id=%s, timeout=%v", req.NodeID, req.ID, timeout)
 
 	// 等待CDP命令执行结果，如果超时则返回错误
-	result, err := cdpResultManager.WaitResult(req.NodeID, req.ID, timeout)
+	result, err := cdpResultManager.WaitResult(req.ID, timeout)
 
 	if err != nil {
 		// 等待结果失败（可能是超时或节点断开连接）
