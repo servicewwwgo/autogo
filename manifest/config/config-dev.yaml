@@ -1,0 +1,36 @@
+# 开发环境配置文件
+# https://goframe.org/docs/web/server-config-file-template
+server:
+  address:     ":8000"
+  openapiPath: "/api.json"
+  swaggerPath: "/swagger"
+  # 开发环境启用详细错误信息
+  errorStack:  true
+  errorLog:    true
+  accessLog:   true
+  # 允许跨域
+  cors:
+    enabled: true
+    origin: "*"
+
+# https://goframe.org/docs/core/glog-config
+logger:
+  # 开发环境使用all级别，显示所有日志
+  level: "all"
+  stdout: true
+  # 日志文件配置
+  path: "logs"
+  file: "{Y-m-d}.log"
+  # 日志格式：详细模式
+  format: "{datetime} {level} {content}"
+  # 日志级别颜色
+  levelFormat: "{level}"
+  # 开发环境启用详细日志
+  ctxKeys: ["RequestId", "TraceId"]
+
+# https://goframe.org/docs/core/gdb-config-file
+database:
+  default:
+    link: "mysql:root:12345678@tcp(127.0.0.1:3306)/test"
+    debug: true
+

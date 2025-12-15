@@ -32,7 +32,7 @@ func New() *sInstruction {
 // 返回值: res是指令执行结果响应，包含所有指令的执行结果；err是错误信息（如果有）
 func (s *sInstruction) Instruction(ctx context.Context, req *v1.InstructionReq) (res *v1.InstructionRes, err error) {
 	g.Log().Infof(ctx, "开始执行指令: node_id=%s, tab_id=%d, instruction_count=%d", req.NodeID, req.TabID, len(req.Instructions))
-	
+
 	// 从服务层获取节点管理器实例
 	nodeManager := service.GetNodeManager()
 
@@ -54,12 +54,27 @@ func (s *sInstruction) Instruction(ctx context.Context, req *v1.InstructionReq) 
 	}
 	g.Log().Infof(ctx, "标签页存在检查通过: node_id=%s, tab_id=%d", req.NodeID, req.TabID)
 
+	// 解析指令列表为具体类型（用于验证和日志）
+	parsedInstructions, err := req.ParseInstructions()
+	if err != nil {
+		g.Log().Errorf(ctx, "解析指令失败: node_id=%s, tab_id=%d, error=%v", req.NodeID, req.TabID, err)
+		return nil, fmt.Errorf("解析指令失败: %v", err)
+	}
+	g.Log().Infof(ctx, "指令解析成功: node_id=%s, tab_id=%d, instruction_count=%d", req.NodeID, req.TabID, len(parsedInstructions))
+
+	// 记录每个指令的类型信息
+	for i, inst := range parsedInstructions {
+		g.Log().Infof(ctx, "指令[%d]: type=%s, instructionID=%s", i, inst.Type, inst.InstructionID)
+	}
+
 	// 从服务层获取WebSocket服务器实例
 	wsServer := service.GetWebSocketServer()
 	// 构建WebSocket指令消息，包含消息类型和指令列表
+	// 使用原始 JSON 数据发送，保持指令的完整结构（包括具体类型的字段）
+	// 将 json.RawMessage 数组转换为 any 类型，保持原始 JSON 格式
 	instructionsMsg := entity.WSInstructionsMessage{
 		Type: consts.MsgTypeInstructions, // 消息类型为指令消息
-		Data: req.Instructions,           // 指令列表数据
+		Data: req.Instructions,           // 指令列表数据（json.RawMessage 数组，保持原始格式）
 	}
 
 	// 通过WebSocket发送指令消息到指定节点

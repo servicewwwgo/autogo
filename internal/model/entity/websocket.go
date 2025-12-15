@@ -119,11 +119,14 @@ type WSTabsMessage struct {
 
 // WSInstructionsMessage 是WebSocket指令消息结构
 // 用于在WebSocket连接中传输指令列表
+// 支持多种指令类型，使用 any 类型以保持原始 JSON 格式
 type WSInstructionsMessage struct {
 	// Type 是消息类型，通常为"instructions"
 	Type string `json:"type"`
-	// Data 是指令数据，包含Instruction对象数组
-	Data []Instruction `json:"data"`
+	// Data 是指令数据，可以是基础 Instruction 数组或具体指令类型数组
+	// 使用 any 类型支持多种指令类型：NavigateInstruction, ExecuteScriptInstruction, FindElementInstruction等
+	// 客户端可以根据每个指令的 type 字段解析为对应的具体类型
+	Data any `json:"data"`
 }
 
 // WSInstructionsResponse 是WebSocket指令执行结果消息结构

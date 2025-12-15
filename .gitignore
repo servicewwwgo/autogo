@@ -1,19 +1,46 @@
-.buildpath
-.hgignore.swp
-.project
-.orig
-.swp
-.idea/
-.settings/
+# Binaries for programs and plugins
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+
+# Test binary, built with `go test -c`
+*.test
+
+# Output of the go coverage tool
+*.out
+
+# Dependency directories
+vendor/
+
+# Go workspace file
+go.work
+
+# IDE
 .vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Logs
+logs/
+*.log
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Build output
 bin/
-**/.DS_Store
-gf
-main
-main.exe
-output/
-manifest/output/
+dist/
 temp/
-temp.yaml
-bin
-**/config/config.yaml
+
+# Environment files
+.env
+.env.local
+
+# Config files with sensitive data
+config.local.yaml
+config.prod.yaml
