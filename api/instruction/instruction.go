@@ -16,5 +16,12 @@ type IInstructionV1 interface {
 	// req: 执行指令的请求参数，包含节点ID、标签页ID和指令列表
 	// 返回值: res是指令执行结果响应，包含所有指令的执行结果；err是错误信息（如果有）
 	Instruction(ctx context.Context, req *v1.InstructionReq) (res *v1.InstructionRes, err error)
+
+	// GetResult 获取指令执行结果
+	// 根据指令ID查询指令的执行结果
+	// ctx: 请求上下文，用于传递请求信息和取消信号
+	// req: 获取结果的请求参数，包含指令ID
+	// 返回值: res是指令执行结果响应；err是错误信息（如果结果不存在或其他错误）
+	GetResult(ctx context.Context, req *v1.GetResultReq) (res *v1.GetResultRes, err error)
 }
 

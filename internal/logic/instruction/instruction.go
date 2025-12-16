@@ -5,6 +5,7 @@ package instruction
 import (
 	"context"
 	"fmt"
+	"time"
 
 	v1 "node/api/instruction/v1"
 	"node/internal/consts"
@@ -92,4 +93,41 @@ func (s *sInstruction) Instruction(ctx context.Context, req *v1.InstructionReq) 
 	g.Log().Infof(ctx, "指令已发送: node_id=%s, tab_id=%d, instruction_count=%d", req.NodeID, req.TabID, len(req.Instructions))
 
 	return &v1.InstructionRes{Success: true, Message: "指令已成功下发"}, nil
+}
+
+// GetResult 根据指令ID获取指令执行结果
+//
+// 从指令结果管理器中查询指定指令ID的执行结果。
+// 如果结果不存在，会等待结果返回（最多等待30秒）。
+// WaitResult 方法内部会先检查结果是否存在，存在则直接返回，不存在则等待。
+//
+// Args:
+//   - ctx: 请求上下文，用于日志记录和请求取消
+//   - req: 获取结果的请求参数，包含指令ID
+//
+// Returns:
+//   - *v1.GetResultRes: 指令执行结果响应
+//   - error: 错误信息（如果结果不存在或等待超时）
+func (s *sInstruction) GetResult(ctx context.Context, req *v1.GetResultReq) (*v1.GetResultRes, error) {
+	g.Log().Infof(ctx, "开始获取指令执行结果: instruction_id=%s", req.InstructionID)
+
+	// 从服务层获取指令结果管理器实例
+	instructionResultManager := service.GetInstructionResultManager()
+
+	// 设置超时时间（默认30秒）
+	defaultTimeout := 30 * time.Second
+
+	// 等待指令执行结果（WaitResult 内部会先检查结果是否存在，存在则直接返回，不存在则等待）
+	result, err := instructionResultManager.WaitResult(req.InstructionID, defaultTimeout)
+
+	if err != nil {
+		g.Log().Warningf(ctx, "获取指令执行结果失败: instruction_id=%s, error=%v", req.InstructionID, err)
+		return nil, err
+	}
+
+	g.Log().Infof(ctx, "获取指令执行结果成功: instruction_id=%s, success=%v", req.InstructionID, result.Success)
+
+	return &v1.GetResultRes{
+		InstructionResult: *result,
+	}, nil
 }

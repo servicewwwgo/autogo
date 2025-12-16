@@ -86,3 +86,28 @@ type InstructionRes struct {
 	// Message 是响应消息，用于描述指令下发的结果
 	Message string `json:"message,omitempty" dc:"响应消息"`
 }
+
+// GetResultReq 是获取指令执行结果的请求结构
+// 需要提供指令ID来查询执行结果
+type GetResultReq struct {
+	// Meta 包含路由元数据，定义了API路径、HTTP方法、标签和摘要信息
+	// path: API路径为/api/instruction/result/{instruction_id}，其中{instruction_id}是路径参数
+	// method: HTTP方法为GET
+	// tags: API标签为Instruction，用于API文档分组
+	// summary: API摘要为"获取指令执行结果"
+	g.Meta `path:"/api/instruction/result/{instruction_id}" tags:"Instruction" method:"get" summary:"获取指令执行结果"`
+	// InstructionID 是指令ID，从URL路径中获取，必填项
+	// in:"path" 表示该参数来自URL路径
+	// v:"required" 表示该参数为必填项
+	// dc:"指令ID" 是参数描述，用于API文档
+	InstructionID string `json:"instruction_id" in:"path" v:"required" dc:"指令ID"`
+}
+
+// GetResultRes 是获取指令执行结果的响应结构
+// 返回指令执行结果，包含执行是否成功、错误信息、执行时长和返回的数据
+type GetResultRes struct {
+	// Meta 包含响应元数据，定义了响应内容类型为application/json
+	g.Meta `mime:"application/json"`
+	// InstructionResult 是指令执行结果
+	entity.InstructionResult `json:",inline"`
+}

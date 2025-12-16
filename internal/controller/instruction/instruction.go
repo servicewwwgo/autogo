@@ -37,3 +37,19 @@ func (c *ControllerV1) Instruction(ctx context.Context, req *v1.InstructionReq) 
 	}
 	return res, err
 }
+
+// GetResult 处理获取指令执行结果的HTTP请求
+// 接收HTTP请求，调用逻辑层根据指令ID查询执行结果
+// ctx: 请求上下文，包含请求信息和取消信号
+// req: 获取结果的请求参数，包含指令ID
+// 返回值: res是指令执行结果响应；err是错误信息（如果结果不存在或其他错误）
+func (c *ControllerV1) GetResult(ctx context.Context, req *v1.GetResultReq) (res *v1.GetResultRes, err error) {
+	g.Log().Infof(ctx, "收到获取指令执行结果请求: instruction_id=%s", req.InstructionID)
+	res, err = logic.New().GetResult(ctx, req)
+	if err != nil {
+		g.Log().Errorf(ctx, "获取指令执行结果失败: instruction_id=%s, error=%v", req.InstructionID, err)
+	} else {
+		g.Log().Infof(ctx, "获取指令执行结果成功: instruction_id=%s, success=%v", req.InstructionID, res.Success)
+	}
+	return res, err
+}
