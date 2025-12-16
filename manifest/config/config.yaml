@@ -32,6 +32,6 @@ database:
 # https://goframe.org/docs/core/gredis-config
 redis:
   default:
-    address: "192.168.80.149:6379"
+    address: "10.0.0.137:6379"
     pass: "difyai123456"
     db: 0
