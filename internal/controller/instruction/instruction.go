@@ -33,7 +33,7 @@ func (c *ControllerV1) Instruction(ctx context.Context, req *v1.InstructionReq) 
 	if err != nil {
 		g.Log().Errorf(ctx, "执行指令失败: node_id=%s, tab_id=%d, error=%v", req.NodeID, req.TabID, err)
 	} else {
-		g.Log().Infof(ctx, "执行指令成功: node_id=%s, tab_id=%d, result_count=%d", req.NodeID, req.TabID, len(res.Results))
+		g.Log().Infof(ctx, "指令下发成功: node_id=%s, tab_id=%d, success=%v", req.NodeID, req.TabID, res.Success)
 	}
 	return res, err
 }

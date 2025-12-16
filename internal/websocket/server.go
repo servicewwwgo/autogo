@@ -447,8 +447,8 @@ func (c *Client) handleInstructionsMessage(message []byte) {
 	// 如果消息包含执行结果，添加到指令执行结果管理器
 	if len(instructionsMsg.Data.Results) > 0 {
 		// 将指令执行结果添加到管理器，等待HTTP请求获取结果
-		c.server.instructionResultManager.AddResult(c.nodeID, instructionsMsg.Data.TabID, &instructionsMsg.Data)
-		g.Log().Infof(context.Background(), "收到指令执行结果: node_id=%s, tab_id=%s, result_count=%d", c.nodeID, instructionsMsg.Data.TabID, len(instructionsMsg.Data.Results))
+		c.server.instructionResultManager.AddResult(&instructionsMsg.Data)
+		g.Log().Infof(context.Background(), "收到指令执行结果: tab_id=%d, result_count=%d", instructionsMsg.Data.TabID, len(instructionsMsg.Data.Results))
 	}
 }
 

@@ -76,11 +76,13 @@ func (req *InstructionReq) ParseInstructionsToSpecific() ([]any, error) {
 }
 
 // InstructionRes 是执行指令的响应结构
-// 使用内联方式嵌入InstructionResults结构，直接返回指令执行结果
+// 只返回指令下发成功与否，不返回执行结果
 type InstructionRes struct {
 	// Meta 包含响应元数据，定义了响应内容类型为application/json
 	g.Meta `mime:"application/json"`
-	// InstructionResults 是指令执行结果，使用内联方式嵌入
-	// 包含标签页ID和所有指令的执行结果列表（成功/失败、错误信息、执行时长、返回数据等）
-	entity.InstructionResults `json:",inline"`
+	// Success 表示指令是否成功下发
+	// true 表示指令已成功发送到节点，false 表示发送失败
+	Success bool `json:"success" dc:"指令下发是否成功"`
+	// Message 是响应消息，用于描述指令下发的结果
+	Message string `json:"message,omitempty" dc:"响应消息"`
 }

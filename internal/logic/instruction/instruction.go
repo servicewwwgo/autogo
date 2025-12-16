@@ -1,11 +1,10 @@
 // Package instruction 实现了指令执行相关的业务逻辑
-// 逻辑层负责处理具体的业务逻辑，包括验证节点和标签页、通过WebSocket发送指令、等待执行结果等
+// 逻辑层负责处理具体的业务逻辑，包括验证节点和标签页、通过WebSocket发送指令等
 package instruction
 
 import (
 	"context"
 	"fmt"
-	"time"
 
 	v1 "node/api/instruction/v1"
 	"node/internal/consts"
@@ -26,10 +25,10 @@ func New() *sInstruction {
 }
 
 // Instruction 在指定节点的指定标签页上执行指令列表
-// 验证节点和标签页是否存在，通过WebSocket发送指令到节点，等待执行结果并返回
+// 验证节点和标签页是否存在，通过WebSocket发送指令到节点，返回下发成功与否
 // ctx: 请求上下文，用于日志记录和请求取消
 // req: 执行指令的请求参数，包含节点ID、标签页ID和指令列表
-// 返回值: res是指令执行结果响应，包含所有指令的执行结果；err是错误信息（如果有）
+// 返回值: res是指令下发响应，包含下发是否成功；err是错误信息（如果有）
 func (s *sInstruction) Instruction(ctx context.Context, req *v1.InstructionReq) (res *v1.InstructionRes, err error) {
 	g.Log().Infof(ctx, "开始执行指令: node_id=%s, tab_id=%d, instruction_count=%d", req.NodeID, req.TabID, len(req.Instructions))
 
@@ -41,10 +40,12 @@ func (s *sInstruction) Instruction(ctx context.Context, req *v1.InstructionReq) 
 		g.Log().Errorf(ctx, "节点不在线: node_id=%s", req.NodeID)
 		return nil, fmt.Errorf("节点不在线: node_id=%s", req.NodeID)
 	}
+
 	g.Log().Infof(ctx, "节点在线检查通过: node_id=%s", req.NodeID)
 
 	// 从服务层获取标签页管理器实例
 	tabManager := service.GetTabManager()
+
 	// 检查标签页是否存在，如果不存在则返回错误
 	_, exists := tabManager.GetTab(req.NodeID, req.TabID)
 
@@ -52,14 +53,17 @@ func (s *sInstruction) Instruction(ctx context.Context, req *v1.InstructionReq) 
 		g.Log().Errorf(ctx, "标签页不存在: node_id=%s, tab_id=%d", req.NodeID, req.TabID)
 		return nil, fmt.Errorf("标签页不存在: node_id=%s, tab_id=%d", req.NodeID, req.TabID)
 	}
+
 	g.Log().Infof(ctx, "标签页存在检查通过: node_id=%s, tab_id=%d", req.NodeID, req.TabID)
 
 	// 解析指令列表为具体类型（用于验证和日志）
 	parsedInstructions, err := req.ParseInstructions()
+
 	if err != nil {
 		g.Log().Errorf(ctx, "解析指令失败: node_id=%s, tab_id=%d, error=%v", req.NodeID, req.TabID, err)
 		return nil, fmt.Errorf("解析指令失败: %v", err)
 	}
+
 	g.Log().Infof(ctx, "指令解析成功: node_id=%s, tab_id=%d, instruction_count=%d", req.NodeID, req.TabID, len(parsedInstructions))
 
 	// 记录每个指令的类型信息
@@ -69,6 +73,7 @@ func (s *sInstruction) Instruction(ctx context.Context, req *v1.InstructionReq) 
 
 	// 从服务层获取WebSocket服务器实例
 	wsServer := service.GetWebSocketServer()
+
 	// 构建WebSocket指令消息，包含消息类型和指令列表
 	// 使用原始 JSON 数据发送，保持指令的完整结构（包括具体类型的字段）
 	// 将 json.RawMessage 数组转换为 any 类型，保持原始 JSON 格式
@@ -86,25 +91,5 @@ func (s *sInstruction) Instruction(ctx context.Context, req *v1.InstructionReq) 
 	// 记录日志，记录成功发送的指令信息
 	g.Log().Infof(ctx, "指令已发送: node_id=%s, tab_id=%d, instruction_count=%d", req.NodeID, req.TabID, len(req.Instructions))
 
-	// 从服务层获取指令结果管理器实例
-	instructionResultManager := service.GetInstructionResultManager()
-
-	// 设置超时时间（默认30秒，可以从指令的timeout字段解析，但当前实现使用固定超时）
-	defaultTimeout := 30 * time.Second
-	g.Log().Infof(ctx, "开始等待指令执行结果: node_id=%s, tab_id=%d, timeout=%v", req.NodeID, req.TabID, defaultTimeout)
-
-	// 等待指令执行结果，如果超时则返回错误
-	result, err := instructionResultManager.WaitResult(req.NodeID, req.TabID, defaultTimeout)
-
-	if err != nil {
-		// 等待结果失败（可能是超时或节点断开连接）
-		g.Log().Warningf(ctx, "等待指令执行结果失败: node_id=%s, tab_id=%d, error=%v", req.NodeID, req.TabID, err)
-		return nil, err
-	}
-
-	// 成功获取执行结果，返回响应
-	g.Log().Infof(ctx, "指令执行完成: node_id=%s, tab_id=%d, result_count=%d", req.NodeID, req.TabID, len(result.Results))
-	return &v1.InstructionRes{
-		InstructionResults: *result,
-	}, nil
+	return &v1.InstructionRes{Success: true, Message: "指令已成功下发"}, nil
 }
