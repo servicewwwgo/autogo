@@ -8,6 +8,8 @@ import (
 	"github.com/gogf/gf/v2/os/gctx"
 
 	"node/internal/cmd"
+
+	_ "github.com/gogf/gf/contrib/nosql/redis/v2"
 )
 
 // main 是程序的入口函数
