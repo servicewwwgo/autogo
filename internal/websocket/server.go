@@ -390,7 +390,7 @@ func (c *Client) handleLoginMessage(message []byte) {
 }
 
 // handleHeartbeatMessage 处理心跳消息
-// 解析心跳请求，回复心跳响应消息，保持连接活跃
+// 解析心跳请求，回复心跳响应消息，保持连接活跃，并更新节点的TTL
 // message: 心跳消息的JSON字节数组
 func (c *Client) handleHeartbeatMessage(message []byte) {
 	var heartbeatMsg entity.WSHeartbeatRequest
@@ -399,6 +399,11 @@ func (c *Client) handleHeartbeatMessage(message []byte) {
 	if err := json.Unmarshal(message, &heartbeatMsg); err != nil {
 		g.Log().Errorf(context.Background(), "心跳消息解析失败: %v", err)
 		return
+	}
+
+	// 更新节点的TTL，延长节点在Redis中的过期时间
+	if c.nodeID != "" {
+		c.server.nodeManager.UpdateNodeTTL(c.nodeID)
 	}
 
 	// 构建并发送心跳响应消息
