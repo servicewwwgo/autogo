@@ -23,17 +23,17 @@ func NewV1() node.INodeV1 {
 }
 
 // NodeList 处理获取节点列表的HTTP请求
-// 接收HTTP请求，调用逻辑层获取所有节点列表，并返回响应
+// 接收HTTP请求，调用逻辑层获取节点列表（支持分页），并返回响应
 // ctx: 请求上下文，包含请求信息和取消信号
-// req: 获取节点列表的请求参数（该请求不需要参数）
-// 返回值: res是节点列表响应，包含所有节点的信息；err是错误信息（如果有）
+// req: 获取节点列表的请求参数，包含分页信息（page和pageSize）
+// 返回值: res是节点列表响应，包含分页信息和当前页的节点数据；err是错误信息（如果有）
 func (c *ControllerV1) NodeList(ctx context.Context, req *v1.NodeListReq) (res *v1.NodeListRes, err error) {
-	g.Log().Infof(ctx, "收到获取节点列表请求")
+	g.Log().Infof(ctx, "收到获取节点列表请求: page=%d, page_size=%d", req.Page, req.PageSize)
 	res, err = logic.New().NodeList(ctx, req)
 	if err != nil {
 		g.Log().Errorf(ctx, "获取节点列表失败: error=%v", err)
 	} else {
-		g.Log().Infof(ctx, "获取节点列表成功，返回节点数量: %d", len(res.List))
+		g.Log().Infof(ctx, "获取节点列表成功: total=%d, page=%d, page_size=%d, returned=%d", res.Total, res.Page, res.PageSize, len(res.List))
 	}
 	return res, err
 }

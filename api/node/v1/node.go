@@ -7,7 +7,7 @@ import (
 )
 
 // NodeListReq 是获取节点列表的请求结构
-// 该请求不需要任何参数，直接通过GET方法访问即可获取所有节点列表
+// 支持分页查询，可以通过page和pageSize参数控制返回的节点数量
 type NodeListReq struct {
 	// Meta 包含路由元数据，定义了API路径、HTTP方法、标签和摘要信息
 	// path: API路径为/api/node/list
@@ -15,13 +15,30 @@ type NodeListReq struct {
 	// tags: API标签为Node，用于API文档分组
 	// summary: API摘要为"获取浏览器节点列表"
 	g.Meta `path:"/api/node/list" tags:"Node" method:"get" summary:"获取浏览器节点列表"`
+	// Page 是页码，从1开始，默认为1
+	// in:"query" 表示该参数来自URL查询参数
+	// d:"1" 表示默认值为1
+	// dc:"页码" 是参数描述，用于API文档
+	Page int `json:"page" in:"query" d:"1" dc:"页码"`
+	// PageSize 是每页大小，默认为10，最大为100
+	// in:"query" 表示该参数来自URL查询参数
+	// d:"10" 表示默认值为10
+	// v:"min:1|max:100" 表示最小值为1，最大值为100
+	// dc:"每页大小" 是参数描述，用于API文档
+	PageSize int `json:"page_size" in:"query" d:"10" v:"min:1|max:100" dc:"每页大小"`
 }
 
 // NodeListRes 是获取节点列表的响应结构
-// 包含所有节点的信息列表
+// 包含分页信息和节点信息列表
 type NodeListRes struct {
-	// List 是节点信息列表，包含所有已连接节点的详细信息
-	List []NodeInfo `json:"list"`
+	// Total 是节点总数
+	Total int `json:"total" dc:"节点总数"`
+	// Page 是当前页码
+	Page int `json:"page" dc:"当前页码"`
+	// PageSize 是每页大小
+	PageSize int `json:"page_size" dc:"每页大小"`
+	// List 是节点信息列表，包含当前页的节点详细信息
+	List []NodeInfo `json:"list" dc:"节点列表"`
 }
 
 // NodeInfo 是节点信息结构，表示一个浏览器节点的基本信息
@@ -36,4 +53,3 @@ type NodeInfo struct {
 	// NodeToken 是节点的认证令牌，用于验证节点的身份和权限
 	NodeToken string `json:"node_token"`
 }
-

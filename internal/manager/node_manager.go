@@ -1,114 +1,270 @@
 // Package manager 提供了各种管理器实现，用于管理节点、标签页、指令结果和CDP结果
-// 所有管理器都使用读写锁保证并发安全，支持多协程并发访问
+// 管理器使用读写锁保护内存中的数据结构，Redis 操作本身是线程安全的
 package manager
 
 import (
 	"context"
-	"sync"
+	"encoding/json"
+	"sort"
+	"time"
 
 	"node/internal/model/entity"
 
 	"github.com/gogf/gf/v2/frame/g"
 )
 
+const (
+	// nodeRedisKeyPrefix 是 Redis key 的前缀，用于存储节点信息
+	// 格式: "node:{nodeID}" (Redis String，每个 nodeID 只保存一个 Node)
+	nodeRedisKeyPrefix = "node:"
+	// nodeSetKey 是 Redis Set key，用于存储所有节点ID的集合
+	// 格式: "node:set" (Redis Set，存储所有 nodeID)
+	nodeSetKey = "node:set"
+	// nodeDefaultTTL 是节点的默认过期时间（10分钟）
+	nodeDefaultTTL = 10 * time.Minute
+	// luaScriptAddNode Lua 脚本：原子性地添加节点到 Redis 和 Set，并设置过期时间
+	luaScriptAddNode = `
+		redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[2])
+		redis.call('SADD', KEYS[2], ARGV[3])
+		redis.call('EXPIRE', KEYS[2], ARGV[2])
+		return 1
+	`
+	// luaScriptRemoveNode Lua 脚本：原子性地删除节点和从 Set 中移除
+	luaScriptRemoveNode = `
+		redis.call('DEL', KEYS[1])
+		redis.call('SREM', KEYS[2], ARGV[1])
+		return 1
+	`
+)
+
 // NodeManager 是节点管理器，负责管理所有浏览器节点的状态信息
-// 提供节点的添加、删除、查询等功能，使用读写锁保证并发安全
-// 节点管理器维护一个节点映射表，以节点ID为键存储节点信息
+//
+// 功能特性:
+//   - 节点数据存储在 Redis 中，使用 Redis TTL 功能自动管理过期
+//   - 每个节点只保存一个 Node 对象，新节点会覆盖旧节点
+//   - 使用 Redis Set 维护所有节点ID的集合，用于快速获取节点列表
+//   - 默认 TTL 为 10 分钟，节点超过 10 分钟未更新会自动过期
+//   - 使用 Lua 脚本保证 Redis 操作的原子性
+//
+// 注意: 不再使用内存中的 map，所有数据存储在 Redis 中，Redis 操作本身是线程安全的
 type NodeManager struct {
-	// nodes 是节点映射表，key为node_id（节点ID），value为节点实体对象
-	// 用于快速查找和访问节点信息
-	nodes map[string]*entity.Node
-	// mu 是读写锁，用于保证并发访问时的线程安全
-	// 读操作使用RLock，写操作使用Lock
-	mu sync.RWMutex
 }
 
 // NewNodeManager 创建并返回一个新的节点管理器实例
-// 初始化空的节点映射表，返回的实例可以立即使用
+//
+// 返回的实例可以立即使用。
+// 节点数据存储在 Redis 中，使用 Redis TTL 功能自动管理过期，默认 TTL 为 10 分钟。
+//
+// Returns:
+//   - *NodeManager: 新的节点管理器实例
 func NewNodeManager() *NodeManager {
-	return &NodeManager{
-		nodes: make(map[string]*entity.Node),
-	}
+	return &NodeManager{}
 }
 
 // AddNode 添加或更新节点信息
-// 如果节点ID已存在，则更新节点信息；如果不存在，则添加新节点
-// nodeID: 节点的唯一标识符
-// node: 包含节点信息的实体对象（节点类型、ID、名称、令牌等）
+//
+// 将节点存储到 Redis 中，每个 nodeID 只保存一个节点（新节点会覆盖旧节点）。
+// 同时将 nodeID 添加到 Redis Set 中，用于快速获取所有节点ID列表。
+// 使用 Lua 脚本保证操作的原子性，设置 10 分钟的过期时间。
+//
+// Args:
+//   - nodeID: 节点的唯一标识符
+//   - node: 包含节点信息的实体对象（节点类型、ID、名称、令牌等）
 func (nm *NodeManager) AddNode(nodeID string, node *entity.Node) {
-	nm.mu.Lock()
-	defer nm.mu.Unlock()
+	ctx := nm.getCtx()
+	redisKey := nodeRedisKeyPrefix + nodeID
 
-	nm.nodes[nodeID] = node
-	g.Log().Infof(nm.getCtx(), "节点已添加/更新: node_id=%s, node_name=%s", nodeID, node.NodeName)
+	// 序列化为 JSON
+	jsonData, err := json.Marshal(node)
+	if err != nil {
+		g.Log().Errorf(ctx, "序列化节点信息失败: node_id=%s, error=%v", nodeID, err)
+		return
+	}
+
+	// 使用 Lua 脚本保证原子性：SET、SADD、EXPIRE 一起执行
+	ttlSeconds := int64(nodeDefaultTTL.Seconds())
+	_, err = g.Redis().Do(ctx, "EVAL", luaScriptAddNode, 2, redisKey, nodeSetKey, string(jsonData), ttlSeconds, nodeID)
+	if err != nil {
+		g.Log().Errorf(ctx, "执行 Lua 脚本失败: node_id=%s, error=%v", nodeID, err)
+		return
+	}
+
+	g.Log().Infof(ctx, "节点已添加/更新: node_id=%s, node_name=%s", nodeID, node.NodeName)
 }
 
 // RemoveNode 移除指定ID的节点
-// 如果节点存在则删除，如果不存在则不做任何操作
-// nodeID: 要移除的节点的唯一标识符
+//
+// 使用 Lua 脚本保证原子性，从 Redis 中删除对应的 key，并从 Set 中移除 nodeID。
+//
+// Args:
+//   - nodeID: 要移除的节点的唯一标识符
 func (nm *NodeManager) RemoveNode(nodeID string) {
-	nm.mu.Lock()
-	defer nm.mu.Unlock()
+	ctx := nm.getCtx()
+	redisKey := nodeRedisKeyPrefix + nodeID
 
-	if node, exists := nm.nodes[nodeID]; exists {
-		delete(nm.nodes, nodeID)
-		g.Log().Infof(nm.getCtx(), "节点已移除: node_id=%s, node_name=%s", nodeID, node.NodeName)
-	} else {
-		g.Log().Infof(nm.getCtx(), "移除节点失败，节点不存在: node_id=%s", nodeID)
+	// 使用 Lua 脚本保证原子性：DEL、SREM 一起执行
+	_, err := g.Redis().Do(ctx, "EVAL", luaScriptRemoveNode, 2, redisKey, nodeSetKey, nodeID)
+	if err != nil {
+		g.Log().Errorf(ctx, "执行 Lua 脚本失败: node_id=%s, error=%v", nodeID, err)
+		return
 	}
+
+	g.Log().Infof(ctx, "节点已移除: node_id=%s", nodeID)
 }
 
 // GetNode 根据节点ID获取节点信息
-// 返回节点实体对象和是否存在标志
-// nodeID: 要查询的节点的唯一标识符
-// 返回值: 第一个是节点实体对象（如果存在），第二个是是否存在标志（true表示存在，false表示不存在）
+//
+// 从 Redis 中读取指定 nodeID 的节点信息。
+// 注意：此方法只访问 Redis，不需要锁保护。
+//
+// Args:
+//   - nodeID: 要查询的节点的唯一标识符
+//
+// Returns:
+//   - *entity.Node: 节点实体对象（如果存在）
+//   - bool: 是否存在标志（true 表示存在，false 表示不存在）
 func (nm *NodeManager) GetNode(nodeID string) (*entity.Node, bool) {
-	nm.mu.RLock()
-	defer nm.mu.RUnlock()
+	ctx := nm.getCtx()
+	redisKey := nodeRedisKeyPrefix + nodeID
 
-	node, exists := nm.nodes[nodeID]
-	if exists {
-		g.Log().Infof(nm.getCtx(), "获取节点信息成功: node_id=%s, node_name=%s", nodeID, node.NodeName)
-	} else {
-		g.Log().Infof(nm.getCtx(), "节点不存在: node_id=%s", nodeID)
+	// 从 Redis 获取值（GET 命令）
+	val, err := g.Redis().Get(ctx, redisKey)
+	if err != nil || val == nil || val.IsEmpty() {
+		return nil, false
 	}
-	return node, exists
+
+	// 获取字符串值
+	valStr := val.String()
+	if valStr == "" {
+		return nil, false
+	}
+
+	// 反序列化为 Node
+	var node entity.Node
+	if err := json.Unmarshal([]byte(valStr), &node); err != nil {
+		g.Log().Errorf(ctx, "反序列化节点信息失败: node_id=%s, error=%v", nodeID, err)
+		return nil, false
+	}
+
+	return &node, true
+}
+
+// getAllNodeIDs 从 Redis Set 获取所有节点ID（内部方法）
+//
+// Returns:
+//   - []string: 节点ID列表
+func (nm *NodeManager) getAllNodeIDs() []string {
+	ctx := nm.getCtx()
+
+	val, err := g.Redis().Do(ctx, "SMEMBERS", nodeSetKey)
+	if err != nil {
+		g.Log().Errorf(ctx, "获取节点ID列表失败: error=%v", err)
+		return []string{}
+	}
+
+	if val == nil || val.IsEmpty() {
+		return []string{}
+	}
+
+	return val.Strings()
 }
 
 // GetAllNodes 获取所有节点的列表
-// 返回当前管理器中所有节点的切片，如果没有任何节点则返回空切片
-// 返回值: 包含所有节点实体的切片
+//
+// 从 Redis Set 获取所有节点ID，然后逐个获取节点信息。
+// 注意：此方法只访问 Redis，不需要锁保护。
+//
+// Returns:
+//   - []*entity.Node: 包含所有节点实体的切片
 func (nm *NodeManager) GetAllNodes() []*entity.Node {
-	nm.mu.RLock()
-	defer nm.mu.RUnlock()
-
-	nodes := make([]*entity.Node, 0, len(nm.nodes))
-	for _, node := range nm.nodes {
-		nodes = append(nodes, node)
+	nodeIDs := nm.getAllNodeIDs()
+	if len(nodeIDs) == 0 {
+		return []*entity.Node{}
 	}
-	g.Log().Infof(nm.getCtx(), "获取所有节点列表成功，节点数量: %d", len(nodes))
+
+	// 逐个获取节点信息
+	nodes := make([]*entity.Node, 0, len(nodeIDs))
+	for _, nodeID := range nodeIDs {
+		if node, exists := nm.GetNode(nodeID); exists {
+			nodes = append(nodes, node)
+		}
+	}
+
 	return nodes
 }
 
-// IsNodeOnline 检查指定ID的节点是否在线
-// 通过检查节点是否存在于映射表中来判断节点是否在线
-// nodeID: 要检查的节点的唯一标识符
-// 返回值: true表示节点在线，false表示节点不在线
-func (nm *NodeManager) IsNodeOnline(nodeID string) bool {
-	nm.mu.RLock()
-	defer nm.mu.RUnlock()
-
-	_, exists := nm.nodes[nodeID]
-	if exists {
-		g.Log().Infof(nm.getCtx(), "节点在线检查: node_id=%s, status=online", nodeID)
-	} else {
-		g.Log().Infof(nm.getCtx(), "节点在线检查: node_id=%s, status=offline", nodeID)
+// GetAllNodeByPage 获取分页的节点列表
+//
+// 从 Redis Set 获取所有节点ID，排序后只收集当前页需要的节点。
+// 注意：此方法只访问 Redis，不需要锁保护。
+//
+// Args:
+//   - page: 页码，从1开始
+//   - pageSize: 每页大小
+//
+// Returns:
+//   - []*entity.Node: 当前页的节点列表
+//   - int: 节点总数
+func (nm *NodeManager) GetAllNodeByPage(page int, pageSize int) ([]*entity.Node, int) {
+	// 获取所有节点ID
+	nodeIDs := nm.getAllNodeIDs()
+	total := len(nodeIDs)
+	if total == 0 {
+		return []*entity.Node{}, 0
 	}
-	return exists
+
+	// 计算分页范围
+	start := (page - 1) * pageSize
+	end := start + pageSize
+
+	// 如果起始位置超出范围，返回空列表
+	if start >= total {
+		return []*entity.Node{}, total
+	}
+
+	// 如果结束位置超出范围，调整到实际结束位置
+	if end > total {
+		end = total
+	}
+
+	// 对节点ID进行排序（保证顺序一致性）
+	sort.Strings(nodeIDs)
+
+	// 只收集当前页需要的节点
+	pagedNodes := make([]*entity.Node, 0, end-start)
+	for i := start; i < end; i++ {
+		if node, exists := nm.GetNode(nodeIDs[i]); exists {
+			pagedNodes = append(pagedNodes, node)
+		}
+	}
+
+	return pagedNodes, total
+}
+
+// IsNodeOnline 检查指定ID的节点是否在线
+//
+// 通过检查节点是否存在于 Redis 中来判断节点是否在线。
+// 注意：此方法只访问 Redis，不需要锁保护。
+//
+// Args:
+//   - nodeID: 要检查的节点的唯一标识符
+//
+// Returns:
+//   - bool: true 表示节点在线，false 表示节点不在线
+func (nm *NodeManager) IsNodeOnline(nodeID string) bool {
+	ctx := nm.getCtx()
+	redisKey := nodeRedisKeyPrefix + nodeID
+
+	exists, err := g.Redis().Do(ctx, "EXISTS", redisKey)
+	if err != nil {
+		g.Log().Errorf(ctx, "检查节点是否存在失败: node_id=%s, error=%v", nodeID, err)
+		return false
+	}
+
+	return exists.Int() > 0
 }
 
 // getCtx 获取上下文对象，用于日志记录
-// 返回一个后台上下文，供日志记录函数使用
 func (nm *NodeManager) getCtx() context.Context {
 	return context.Background()
 }
