@@ -149,6 +149,8 @@ func (ws *WebSocketServer) unregisterClient(nodeID string) {
 		delete(ws.clients, nodeID)
 		// 从节点管理器中移除节点
 		ws.nodeManager.RemoveNode(nodeID)
+		// 从标签页管理器中移除标签页
+		ws.tabManager.RemoveNode(nodeID)
 		g.Log().Infof(context.Background(), "客户端已注销: node_id=%s, remaining_clients=%d", nodeID, len(ws.clients))
 	} else {
 		g.Log().Infof(context.Background(), "注销客户端失败，客户端不存在: node_id=%s", nodeID)
