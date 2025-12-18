@@ -29,11 +29,5 @@ func NewV1() node.INodeV1 {
 // 返回值: res是节点列表响应，包含分页信息和当前页的节点数据；err是错误信息（如果有）
 func (c *ControllerV1) NodeList(ctx context.Context, req *v1.NodeListReq) (res *v1.NodeListRes, err error) {
 	g.Log().Infof(ctx, "收到获取节点列表请求: page=%d, page_size=%d", req.Page, req.PageSize)
-	res, err = logic.New().NodeList(ctx, req)
-	if err != nil {
-		g.Log().Errorf(ctx, "获取节点列表失败: error=%v", err)
-	} else {
-		g.Log().Infof(ctx, "获取节点列表成功: total=%d, page=%d, page_size=%d, returned=%d", res.Total, res.Page, res.PageSize, len(res.List))
-	}
-	return res, err
+	return logic.New().NodeList(ctx, req)
 }

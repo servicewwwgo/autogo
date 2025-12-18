@@ -57,21 +57,6 @@ func (s *sInstruction) Instruction(ctx context.Context, req *v1.InstructionReq) 
 
 	g.Log().Infof(ctx, "标签页存在检查通过: node_id=%s, tab_id=%d", req.NodeID, req.TabID)
 
-	// 解析指令列表为具体类型（用于验证和日志）
-	parsedInstructions, err := req.ParseInstructions()
-
-	if err != nil {
-		g.Log().Errorf(ctx, "解析指令失败: node_id=%s, tab_id=%d, error=%v", req.NodeID, req.TabID, err)
-		return nil, fmt.Errorf("解析指令失败: %v", err)
-	}
-
-	g.Log().Infof(ctx, "指令解析成功: node_id=%s, tab_id=%d, instruction_count=%d", req.NodeID, req.TabID, len(parsedInstructions))
-
-	// 记录每个指令的类型信息
-	for i, inst := range parsedInstructions {
-		g.Log().Infof(ctx, "指令[%d]: type=%s, instructionID=%s", i, inst.Type, inst.InstructionID)
-	}
-
 	// 从服务层获取WebSocket服务器实例
 	wsServer := service.GetWebSocketServer()
 

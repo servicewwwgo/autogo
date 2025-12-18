@@ -29,11 +29,5 @@ func NewV1() cdp.ICDPV1 {
 // 返回值: res是CDP命令执行结果响应，包含命令执行结果；err是错误信息（如果有）
 func (c *ControllerV1) CDP(ctx context.Context, req *v1.CDPReq) (res *v1.CDPRes, err error) {
 	g.Log().Infof(ctx, "收到执行CDP命令请求: node_id=%s, type=%s, id=%s", req.NodeID, req.Type, req.ID)
-	res, err = logic.New().CDP(ctx, req)
-	if err != nil {
-		g.Log().Errorf(ctx, "执行CDP命令失败: node_id=%s, id=%s, error=%v", req.NodeID, req.ID, err)
-	} else {
-		g.Log().Infof(ctx, "执行CDP命令成功: node_id=%s, id=%s, success=%v", req.NodeID, req.ID, res.Success)
-	}
-	return res, err
+	return logic.New().CDP(ctx, req)
 }

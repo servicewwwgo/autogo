@@ -228,7 +228,10 @@ func (ws *WebSocketServer) BroadcastToAll(message interface{}) {
 func (c *Client) readPump() {
 	defer func() {
 		// 协程退出时，注销客户端连接并关闭WebSocket连接
-		c.server.unregisterClient(c.nodeID)
+		// 只有当nodeID不为空时才注销（避免在登录前断开连接时执行不必要的操作）
+		if c.nodeID != "" {
+			c.server.unregisterClient(c.nodeID)
+		}
 		c.conn.Close()
 	}()
 
@@ -506,10 +509,13 @@ func (c *Client) handleErrorMessage(message []byte) {
 // close 关闭客户端连接并清理相关资源
 // 从节点管理器和标签页管理器中移除节点和标签页信息，关闭发送通道和WebSocket连接
 func (c *Client) close() {
-	// 从节点管理器中移除节点
-	c.server.nodeManager.RemoveNode(c.nodeID)
-	// 从标签页管理器中移除该节点的所有标签页
-	c.server.tabManager.RemoveNode(c.nodeID)
+	// 只有当nodeID不为空时才执行节点和标签页的清理操作（避免在登录前断开连接时执行不必要的Redis操作）
+	if c.nodeID != "" {
+		// 从节点管理器中移除节点
+		c.server.nodeManager.RemoveNode(c.nodeID)
+		// 从标签页管理器中移除该节点的所有标签页
+		c.server.tabManager.RemoveNode(c.nodeID)
+	}
 
 	// 关闭发送消息通道
 	close(c.sendChan)

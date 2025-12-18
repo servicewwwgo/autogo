@@ -3,8 +3,6 @@
 package v1
 
 import (
-	"encoding/json"
-	"fmt"
 	"node/internal/model/entity"
 
 	"github.com/gogf/gf/v2/frame/g"
@@ -36,43 +34,7 @@ type InstructionReq struct {
 	// 支持的指令类型：navigate, executeScript, findElement, input, keyboard, mouse, getAttribute, setAttribute, screenshot
 	// v:"required" 表示该参数为必填项
 	// dc:"指令列表" 是参数描述，用于API文档
-	Instructions []json.RawMessage `json:"instructions" v:"required" dc:"指令列表"`
-}
-
-// ParseInstructions 解析指令列表为具体的指令类型
-// 根据每个指令的 type 字段，将其解析为对应的具体指令类型
-// 返回解析后的指令列表（基础 Instruction 结构）和错误信息
-func (req *InstructionReq) ParseInstructions() ([]entity.Instruction, error) {
-	instructions := make([]entity.Instruction, 0, len(req.Instructions))
-
-	for i, rawInst := range req.Instructions {
-		// 使用实体层的解析函数解析基础指令
-		baseInst, err := entity.ParseInstruction(rawInst)
-		if err != nil {
-			return nil, fmt.Errorf("解析指令[%d]失败: %v", i, err)
-		}
-		instructions = append(instructions, *baseInst)
-	}
-
-	return instructions, nil
-}
-
-// ParseInstructionsToSpecific 解析指令列表为具体的指令类型
-// 根据每个指令的 type 字段，将其解析为对应的具体指令类型
-// 返回解析后的具体指令类型列表（any 类型）和错误信息
-func (req *InstructionReq) ParseInstructionsToSpecific() ([]any, error) {
-	instructions := make([]any, 0, len(req.Instructions))
-
-	for i, rawInst := range req.Instructions {
-		// 使用实体层的解析函数解析为具体类型
-		specificInst, err := entity.ParseInstructionToSpecific(rawInst)
-		if err != nil {
-			return nil, fmt.Errorf("解析指令[%d]失败: %v", i, err)
-		}
-		instructions = append(instructions, specificInst)
-	}
-
-	return instructions, nil
+	Instructions []entity.Instruction `json:"instructions" v:"required" dc:"指令列表"`
 }
 
 // InstructionRes 是执行指令的响应结构

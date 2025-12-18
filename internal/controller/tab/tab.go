@@ -29,11 +29,5 @@ func NewV1() tab.ITabV1 {
 // 返回值: res是标签页列表响应，包含该节点的所有标签页信息；err是错误信息（如果有）
 func (c *ControllerV1) TabList(ctx context.Context, req *v1.TabListReq) (res *v1.TabListRes, err error) {
 	g.Log().Infof(ctx, "收到获取标签页列表请求: node_id=%s", req.NodeID)
-	res, err = logic.New().TabList(ctx, req)
-	if err != nil {
-		g.Log().Errorf(ctx, "获取标签页列表失败: node_id=%s, error=%v", req.NodeID, err)
-	} else {
-		g.Log().Infof(ctx, "获取标签页列表成功: node_id=%s, 返回标签页数量: %d", req.NodeID, len(res.List))
-	}
-	return res, err
+	return logic.New().TabList(ctx, req)
 }

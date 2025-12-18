@@ -29,13 +29,7 @@ func NewV1() instruction.IInstructionV1 {
 // 返回值: res是指令执行结果响应，包含所有指令的执行结果；err是错误信息（如果有）
 func (c *ControllerV1) Instruction(ctx context.Context, req *v1.InstructionReq) (res *v1.InstructionRes, err error) {
 	g.Log().Infof(ctx, "收到执行指令请求: node_id=%s, tab_id=%d, instruction_count=%d", req.NodeID, req.TabID, len(req.Instructions))
-	res, err = logic.New().Instruction(ctx, req)
-	if err != nil {
-		g.Log().Errorf(ctx, "执行指令失败: node_id=%s, tab_id=%d, error=%v", req.NodeID, req.TabID, err)
-	} else {
-		g.Log().Infof(ctx, "指令下发成功: node_id=%s, tab_id=%d, success=%v", req.NodeID, req.TabID, res.Success)
-	}
-	return res, err
+	return logic.New().Instruction(ctx, req)
 }
 
 // GetResult 处理获取指令执行结果的HTTP请求
@@ -45,11 +39,5 @@ func (c *ControllerV1) Instruction(ctx context.Context, req *v1.InstructionReq) 
 // 返回值: res是指令执行结果响应；err是错误信息（如果结果不存在或其他错误）
 func (c *ControllerV1) GetResult(ctx context.Context, req *v1.GetResultReq) (res *v1.GetResultRes, err error) {
 	g.Log().Infof(ctx, "收到获取指令执行结果请求: instruction_id=%s", req.InstructionID)
-	res, err = logic.New().GetResult(ctx, req)
-	if err != nil {
-		g.Log().Errorf(ctx, "获取指令执行结果失败: instruction_id=%s, error=%v", req.InstructionID, err)
-	} else {
-		g.Log().Infof(ctx, "获取指令执行结果成功: instruction_id=%s, success=%v", req.InstructionID, res.Success)
-	}
-	return res, err
+	return logic.New().GetResult(ctx, req)
 }
