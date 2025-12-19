@@ -70,8 +70,10 @@ type NodeDetailByNameReq struct {
 }
 
 // NodeDetailByNameRes 是通过节点名称获取节点详情的响应结构
-// 包含节点的详细信息
+// 包含匹配的所有节点信息列表
 type NodeDetailByNameRes struct {
-	// NodeInfo 是节点信息，包含节点的类型、ID、名称和令牌
-	NodeInfo NodeInfo `json:"node_info" dc:"节点信息"`
+	// List 是节点信息列表，包含所有匹配该名称的节点详细信息
+	List []NodeInfo `json:"list" dc:"节点列表"`
+	// Total 是匹配的节点总数
+	Total int `json:"total" dc:"节点总数"`
 }
