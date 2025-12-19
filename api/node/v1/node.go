@@ -53,3 +53,25 @@ type NodeInfo struct {
 	// NodeToken 是节点的认证令牌，用于验证节点的身份和权限
 	NodeToken string `json:"node_token"`
 }
+
+// NodeDetailByNameReq 是通过节点名称获取节点详情的请求结构
+type NodeDetailByNameReq struct {
+	// Meta 包含路由元数据，定义了API路径、HTTP方法、标签和摘要信息
+	// path: API路径为/api/node/detail-by-name
+	// method: HTTP方法为GET
+	// tags: API标签为Node，用于API文档分组
+	// summary: API摘要为"通过节点名称获取节点详情"
+	g.Meta `path:"/api/node/detail-by-name" tags:"Node" method:"get" summary:"通过节点名称获取节点详情"`
+	// NodeName 是节点名称，用于查询节点详情
+	// in:"query" 表示该参数来自URL查询参数
+	// v:"required" 表示该参数为必填项
+	// dc:"节点名称" 是参数描述，用于API文档
+	NodeName string `json:"node_name" in:"query" v:"required" dc:"节点名称"`
+}
+
+// NodeDetailByNameRes 是通过节点名称获取节点详情的响应结构
+// 包含节点的详细信息
+type NodeDetailByNameRes struct {
+	// NodeInfo 是节点信息，包含节点的类型、ID、名称和令牌
+	NodeInfo NodeInfo `json:"node_info" dc:"节点信息"`
+}

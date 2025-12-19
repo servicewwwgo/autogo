@@ -4,6 +4,7 @@ package node
 
 import (
 	"context"
+	"fmt"
 
 	v1 "node/api/node/v1"
 	"node/internal/service"
@@ -60,5 +61,41 @@ func (s *sNode) NodeList(ctx context.Context, req *v1.NodeListReq) (res *v1.Node
 		Page:     page,
 		PageSize: pageSize,
 		List:     list,
+	}, nil
+}
+
+// NodeDetailByName 通过节点名称获取节点详情
+// 从节点管理器根据节点名称获取节点信息，并转换为API响应格式
+// ctx: 请求上下文，用于日志记录和请求取消
+// req: 获取节点详情的请求参数，包含节点名称
+// 返回值: res是节点详情响应，包含节点的详细信息；err是错误信息（如果有）
+func (s *sNode) NodeDetailByName(ctx context.Context, req *v1.NodeDetailByNameReq) (res *v1.NodeDetailByNameRes, err error) {
+	nodeName := req.NodeName
+
+	g.Log().Infof(ctx, "开始通过节点名称获取节点详情: node_name=%s", nodeName)
+
+	// 从服务层获取节点管理器实例
+	nodeManager := service.GetNodeManager()
+
+	// 根据节点名称获取节点信息
+	node, exists := nodeManager.GetNodeByName(nodeName)
+	if !exists {
+		g.Log().Warningf(ctx, "节点不存在: node_name=%s", nodeName)
+		return nil, fmt.Errorf("节点不存在: node_name=%s", nodeName)
+	}
+
+	// 将节点实体转换为API响应格式的节点信息
+	nodeInfo := v1.NodeInfo{
+		NodeType:  node.NodeType,
+		NodeID:    node.NodeID,
+		NodeName:  node.NodeName,
+		NodeToken: node.NodeToken,
+	}
+
+	g.Log().Infof(ctx, "通过节点名称获取节点详情成功: node_name=%s, node_id=%s", nodeName, node.NodeID)
+
+	// 返回节点详情响应
+	return &v1.NodeDetailByNameRes{
+		NodeInfo: nodeInfo,
 	}, nil
 }

@@ -155,6 +155,35 @@ func (nm *NodeManager) GetNode(nodeID string) (*entity.Node, bool) {
 	return &node, true
 }
 
+// GetNodeByName 根据节点名称获取节点信息
+//
+// 从 Redis Set 获取所有节点ID，然后逐个检查节点名称，找到匹配的节点。
+// 注意：此方法只访问 Redis，不需要锁保护。
+//
+// Args:
+//   - nodeName: 要查询的节点名称
+//
+// Returns:
+//   - *entity.Node: 节点实体对象（如果存在）
+//   - bool: 是否存在标志（true 表示存在，false 表示不存在）
+func (nm *NodeManager) GetNodeByName(nodeName string) (*entity.Node, bool) {
+	// 获取所有节点ID
+	nodeIDs := nm.getAllNodeIDs()
+	if len(nodeIDs) == 0 {
+		return nil, false
+	}
+
+	// 遍历所有节点，查找匹配的节点名称
+	for _, nodeID := range nodeIDs {
+		node, exists := nm.GetNode(nodeID)
+		if exists && node.NodeName == nodeName {
+			return node, true
+		}
+	}
+
+	return nil, false
+}
+
 // getAllNodeIDs 从 Redis Set 获取所有节点ID（内部方法）
 //
 // Returns:
