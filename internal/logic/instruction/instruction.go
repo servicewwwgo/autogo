@@ -44,15 +44,18 @@ func (s *sInstruction) Instruction(ctx context.Context, req *v1.InstructionReq) 
 
 	g.Log().Infof(ctx, "节点在线检查通过: node_id=%s", req.NodeID)
 
-	// 从服务层获取标签页管理器实例
-	tabManager := service.GetTabManager()
+	// 如果标签页ID不为0，则检查标签页是否存在
+	if req.TabID != 0 {
+		// 从服务层获取标签页管理器实例
+		tabManager := service.GetTabManager()
 
-	// 检查标签页是否存在，如果不存在则返回错误
-	_, exists := tabManager.GetTab(req.NodeID, req.TabID)
+		// 检查标签页是否存在，如果不存在则返回错误
+		_, exists := tabManager.GetTab(req.NodeID, req.TabID)
 
-	if !exists {
-		g.Log().Errorf(ctx, "标签页不存在: node_id=%s, tab_id=%d", req.NodeID, req.TabID)
-		return nil, fmt.Errorf("标签页不存在: node_id=%s, tab_id=%d", req.NodeID, req.TabID)
+		if !exists {
+			g.Log().Errorf(ctx, "标签页不存在: node_id=%s, tab_id=%d", req.NodeID, req.TabID)
+			return nil, fmt.Errorf("标签页不存在: node_id=%s, tab_id=%d", req.NodeID, req.TabID)
+		}
 	}
 
 	g.Log().Infof(ctx, "标签页存在检查通过: node_id=%s, tab_id=%d", req.NodeID, req.TabID)
