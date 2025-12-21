@@ -35,6 +35,9 @@ type WebSocketServer struct {
 	// clients 是客户端连接映射表，key为node_id（节点ID），value为客户端连接对象
 	// 用于快速查找和访问特定节点的WebSocket连接
 	clients map[string]*Client
+	// pendingCleanups 是待清理任务映射表，key为node_id（节点ID），value为取消通道
+	// 用于跟踪正在等待清理的节点，当节点重新上线时可以取消清理任务
+	pendingCleanups map[string]chan struct{}
 	// mu 是读写锁，用于保证并发访问时的线程安全
 	// 读操作使用RLock，写操作使用Lock
 	mu sync.RWMutex
@@ -80,7 +83,8 @@ func NewWebSocketServer(
 				return true // 允许所有来源的连接（生产环境应该进行来源验证）
 			},
 		},
-		clients: make(map[string]*Client), // 初始化客户端映射表
+		clients:         make(map[string]*Client),       // 初始化客户端映射表
+		pendingCleanups: make(map[string]chan struct{}), // 初始化待清理任务映射表
 	}
 }
 
@@ -127,6 +131,13 @@ func (ws *WebSocketServer) registerClient(nodeID string, client *Client) {
 		oldClient.close()
 	}
 
+	// 如果该节点有等待中的清理任务，取消清理任务（节点重新上线）
+	if cancelChan, exists := ws.pendingCleanups[nodeID]; exists {
+		g.Log().Infof(context.Background(), "节点重新上线，取消清理任务: node_id=%s", nodeID)
+		close(cancelChan) // 关闭通道以取消清理任务
+		delete(ws.pendingCleanups, nodeID)
+	}
+
 	// 设置客户端连接的节点ID
 	client.nodeID = nodeID
 	// 将客户端连接添加到映射表
@@ -136,24 +147,71 @@ func (ws *WebSocketServer) registerClient(nodeID string, client *Client) {
 
 // unregisterClient 注销客户端连接
 // 从服务器中移除客户端连接，关闭连接并清理相关资源
+// 启动延迟清理协程，5分钟后如果节点未重新上线则删除相关标签页
 // nodeID: 要注销的节点的唯一标识符
 func (ws *WebSocketServer) unregisterClient(nodeID string) {
 	ws.mu.Lock()
-	defer ws.mu.Unlock()
 
 	if client, exists := ws.clients[nodeID]; exists {
 		g.Log().Infof(context.Background(), "开始注销客户端连接: node_id=%s", nodeID)
-		// 关闭客户端连接，清理节点和标签页信息
+		// 关闭客户端连接
 		client.close()
 		// 从客户端映射表中删除
 		delete(ws.clients, nodeID)
 		// 从节点管理器中移除节点
 		ws.nodeManager.RemoveNode(nodeID)
-		// 从标签页管理器中移除标签页
-		ws.tabManager.RemoveNode(nodeID)
+
+		// 创建取消通道，用于取消清理任务
+		cancelChan := make(chan struct{})
+		ws.pendingCleanups[nodeID] = cancelChan
+
+		ws.mu.Unlock()
+
+		// 启动延迟清理协程，5分钟后如果节点未重新上线则删除相关标签页
+		go ws.scheduleTabCleanup(nodeID, cancelChan)
+
 		g.Log().Infof(context.Background(), "客户端已注销: node_id=%s, remaining_clients=%d", nodeID, len(ws.clients))
 	} else {
+		ws.mu.Unlock()
 		g.Log().Infof(context.Background(), "注销客户端失败，客户端不存在: node_id=%s", nodeID)
+	}
+}
+
+// scheduleTabCleanup 延迟清理标签页的协程
+// 等待5分钟后，如果节点未重新上线，则删除该节点的所有标签页
+// nodeID: 要清理的节点ID
+// cancelChan: 取消通道，如果节点重新上线，关闭此通道可以取消清理任务
+func (ws *WebSocketServer) scheduleTabCleanup(nodeID string, cancelChan chan struct{}) {
+	// 等待5分钟
+	timer := time.NewTimer(5 * time.Minute)
+	defer timer.Stop()
+
+	select {
+	case <-timer.C:
+		// 5分钟后，检查节点是否重新上线
+		ws.mu.Lock()
+		_, nodeReconnected := ws.clients[nodeID]
+		_, stillPending := ws.pendingCleanups[nodeID]
+		ws.mu.Unlock()
+
+		if !nodeReconnected && stillPending {
+			// 节点未重新上线，删除相关标签页
+			g.Log().Infof(context.Background(), "节点5分钟后仍未上线，开始清理标签页: node_id=%s", nodeID)
+			ws.tabManager.RemoveNode(nodeID)
+
+			// 从待清理任务映射表中删除
+			ws.mu.Lock()
+			delete(ws.pendingCleanups, nodeID)
+			ws.mu.Unlock()
+
+			g.Log().Infof(context.Background(), "标签页清理完成: node_id=%s", nodeID)
+		} else if nodeReconnected {
+			// 节点已重新上线，清理任务已被取消
+			g.Log().Infof(context.Background(), "节点已重新上线，取消清理任务: node_id=%s", nodeID)
+		}
+	case <-cancelChan:
+		// 清理任务被取消（节点重新上线）
+		g.Log().Infof(context.Background(), "清理任务已取消: node_id=%s", nodeID)
 	}
 }
 
@@ -507,16 +565,9 @@ func (c *Client) handleErrorMessage(message []byte) {
 }
 
 // close 关闭客户端连接并清理相关资源
-// 从节点管理器和标签页管理器中移除节点和标签页信息，关闭发送通道和WebSocket连接
+// 关闭发送通道和WebSocket连接
+// 注意：节点和标签页的清理由unregisterClient和延迟清理协程负责
 func (c *Client) close() {
-	// 只有当nodeID不为空时才执行节点和标签页的清理操作（避免在登录前断开连接时执行不必要的Redis操作）
-	if c.nodeID != "" {
-		// 从节点管理器中移除节点
-		c.server.nodeManager.RemoveNode(c.nodeID)
-		// 从标签页管理器中移除该节点的所有标签页
-		c.server.tabManager.RemoveNode(c.nodeID)
-	}
-
 	// 关闭发送消息通道
 	close(c.sendChan)
 	// 关闭WebSocket连接
