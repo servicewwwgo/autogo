@@ -14,6 +14,7 @@ import (
 	"node/internal/controller/instruction"
 	"node/internal/controller/node"
 	"node/internal/controller/tab"
+	"node/internal/middleware"
 	"node/internal/service"
 )
 
@@ -22,8 +23,8 @@ import (
 // 然后启动HTTP服务器和WebSocket服务器，并注册所有API路由
 var (
 	Main = gcmd.Command{
-		Name:  "main",  // 命令名称
-		Usage: "main",  // 命令使用说明
+		Name:  "main",                                   // 命令名称
+		Usage: "main",                                   // 命令使用说明
 		Brief: "start http server and websocket server", // 命令简要描述：启动HTTP服务器和WebSocket服务器
 		// Func 是命令执行函数，负责初始化服务并启动服务器
 		Func: func(ctx context.Context, parser *gcmd.Parser) (err error) {
@@ -41,8 +42,10 @@ var (
 			s.BindHandler(consts.WebSocketPath, wsServer.HandleWebSocket)
 			g.Log().Infof(ctx, "WebSocket服务已启动，路径: %s", consts.WebSocketPath)
 
-			// 注册HTTP API路由组，所有API都使用统一的响应中间件
+			// 注册HTTP API路由组，所有API都使用统一的响应中间件和JWT认证中间件
 			s.Group("/", func(group *ghttp.RouterGroup) {
+				// 添加JWT认证中间件，验证请求的token
+				group.Middleware(middleware.JwtAuth)
 				// 添加响应处理中间件，统一处理API响应格式
 				group.Middleware(ghttp.MiddlewareHandlerResponse)
 				// 绑定所有API控制器

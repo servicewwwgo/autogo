@@ -1,12 +1,12 @@
 # https://goframe.org/docs/web/server-config-file-template
 server:
-  address:     ":8000"
+  address: ":8000"
   openapiPath: "/api.json"
   swaggerPath: "/swagger"
   # 启用详细错误信息（调试时有用）
-  errorStack:  true
-  errorLog:    true
-  accessLog:   true
+  errorStack: true
+  errorLog: true
+  accessLog: true
 
 # https://goframe.org/docs/core/glog-config
 logger:
@@ -35,3 +35,10 @@ redis:
     address: "10.0.0.122:6379"
     pass: "difyai123456"
     db: 0
+
+# JWT认证配置
+jwt:
+  # JWT会话token，用于HTTP请求认证
+  # 客户端需要在请求header中包含此token（支持Authorization、X-Auth-Token或Token header）
+  # 如果为空，则跳过认证（仅用于开发环境）
+  token: "node_token_qwer2wsx"
