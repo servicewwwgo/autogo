@@ -5,6 +5,7 @@ package instruction
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -258,5 +259,115 @@ func (s *sInstruction) GetResult(ctx context.Context, req *v1.GetResultReq) (*v1
 
 	return &v1.GetResultRes{
 		InstructionResult: *result,
+	}, nil
+}
+
+// GetResults 批量获取指令执行结果
+//
+// 从指令结果管理器中批量查询指定指令ID列表的执行结果。
+// 对于每个指令ID，如果结果不存在，会等待结果返回（最多等待30秒）。
+// 返回成功获取的结果、仍在执行中的指令ID和获取失败的指令ID。
+//
+// Args:
+//   - ctx: 请求上下文，用于日志记录和请求取消
+//   - req: 批量获取结果的请求参数，包含指令ID列表
+//
+// Returns:
+//   - *v1.GetResultsRes: 批量获取结果响应，包含成功获取的结果、仍在执行中的指令ID和获取失败的指令ID
+//   - error: 错误信息（如果有）
+func (s *sInstruction) GetResults(ctx context.Context, req *v1.GetResultsReq) (*v1.GetResultsRes, error) {
+	g.Log().Infof(ctx, "开始批量获取指令执行结果: instruction_count=%d", len(req.InstructionIDs))
+
+	if len(req.InstructionIDs) == 0 {
+		g.Log().Warningf(ctx, "指令ID列表为空")
+		return &v1.GetResultsRes{
+			Results:               []entity.InstructionResult{},
+			PendingInstructionIDs: []string{},
+			FailedInstructionIDs:  []string{},
+		}, nil
+	}
+
+	// 从服务层获取指令结果管理器实例
+	instructionResultManager := service.GetInstructionResultManager()
+
+	// 设置超时时间（默认30秒）
+	defaultTimeout := 30 * time.Second
+
+	// 创建结果收集通道（带缓冲，容量等于指令数量）
+	resultChan := make(chan struct {
+		instructionID string
+		result        *entity.InstructionResult
+		err           error
+	}, len(req.InstructionIDs))
+
+	// 使用WaitGroup确保所有WaitResult调用完成
+	var wg sync.WaitGroup
+	wg.Add(len(req.InstructionIDs))
+
+	// 并发执行所有WaitResult调用，每个调用都在WaitGroup管理下
+	for _, instructionID := range req.InstructionIDs {
+		go func(id string) {
+			// WaitResult调用在WaitGroup管理下执行
+			defer wg.Done()
+
+			// 等待指令执行结果（WaitResult内部会先检查结果是否存在，存在则直接返回，不存在则等待）
+			result, err := instructionResultManager.WaitResult(id, defaultTimeout)
+
+			// 发送结果到通道
+			resultChan <- struct {
+				instructionID string
+				result        *entity.InstructionResult
+				err           error
+			}{instructionID: id, result: result, err: err}
+		}(instructionID)
+	}
+
+	// 启动goroutine：等待所有WaitResult完成，然后关闭通道
+	go func() {
+		wg.Wait()
+		// 安全关闭通道（此时所有goroutine都已完成，不会再有发送操作）
+		close(resultChan)
+	}()
+
+	// 收集结果
+	results := make([]entity.InstructionResult, 0)
+	pendingIDs := make([]string, 0)
+	failedIDs := make([]string, 0)
+
+	// 从通道接收结果，直到通道关闭
+	for res := range resultChan {
+		if res.err == nil && res.result != nil {
+			// 成功收到结果
+			results = append(results, *res.result)
+			g.Log().Infof(ctx, "收到指令执行结果: instruction_id=%s, success=%v", res.instructionID, res.result.Success)
+		} else {
+			// 等待失败（可能是超时或结果不存在）
+			// 检查是否是超时错误（通常超时意味着指令仍在执行中）
+			if res.err != nil {
+				// 判断错误类型：如果是超时，则加入pending列表；否则加入failed列表
+				errStr := res.err.Error()
+				// 检查错误信息中是否包含"超时"关键字
+				if strings.Contains(errStr, "超时") || strings.Contains(errStr, "timeout") || strings.Contains(errStr, "deadline exceeded") {
+					pendingIDs = append(pendingIDs, res.instructionID)
+					g.Log().Warningf(ctx, "指令仍在执行中: instruction_id=%s", res.instructionID)
+				} else {
+					failedIDs = append(failedIDs, res.instructionID)
+					g.Log().Warningf(ctx, "获取指令执行结果失败: instruction_id=%s, error=%v", res.instructionID, res.err)
+				}
+			} else {
+				// 没有错误但也没有结果，可能是结果不存在
+				failedIDs = append(failedIDs, res.instructionID)
+				g.Log().Warningf(ctx, "指令执行结果不存在: instruction_id=%s", res.instructionID)
+			}
+		}
+	}
+
+	g.Log().Infof(ctx, "批量获取指令执行结果完成: total=%d, success=%d, pending=%d, failed=%d",
+		len(req.InstructionIDs), len(results), len(pendingIDs), len(failedIDs))
+
+	return &v1.GetResultsRes{
+		Results:               results,
+		PendingInstructionIDs: pendingIDs,
+		FailedInstructionIDs:  failedIDs,
 	}, nil
 }

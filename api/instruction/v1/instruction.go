@@ -80,3 +80,34 @@ type GetResultRes struct {
 	// InstructionResult 是指令执行结果
 	entity.InstructionResult `json:",inline"`
 }
+
+// GetResultsReq 是批量获取指令执行结果的请求结构
+// 需要提供指令ID列表来批量查询执行结果
+type GetResultsReq struct {
+	// Meta 包含路由元数据，定义了API路径、HTTP方法、标签和摘要信息
+	// path: API路径为/api/instruction/results
+	// method: HTTP方法为POST
+	// tags: API标签为Instruction，用于API文档分组
+	// summary: API摘要为"批量获取指令执行结果"
+	g.Meta `path:"/api/instruction/results" tags:"Instruction" method:"post" summary:"批量获取指令执行结果"`
+	// InstructionIDs 是指令ID列表，从请求体中获取，必填项
+	// v:"required" 表示该参数为必填项
+	// dc:"指令ID列表" 是参数描述，用于API文档
+	InstructionIDs []string `json:"instruction_ids" v:"required" dc:"指令ID列表"`
+}
+
+// GetResultsRes 是批量获取指令执行结果的响应结构
+// 返回批量获取的结果，包含成功获取的结果、仍在执行中的指令ID和获取失败的指令ID
+type GetResultsRes struct {
+	// Meta 包含响应元数据，定义了响应内容类型为application/json
+	g.Meta `mime:"application/json"`
+	// Results 是成功获取的指令结果列表
+	// 包含已完成的指令执行结果
+	Results []entity.InstructionResult `json:"results" dc:"成功获取的指令结果列表"`
+	// PendingInstructionIDs 是仍在执行中的指令ID列表
+	// 这些指令在等待超时时间内仍未完成
+	PendingInstructionIDs []string `json:"pending_instruction_ids" dc:"仍在执行中的指令ID列表"`
+	// FailedInstructionIDs 是获取失败的指令ID列表
+	// 这些指令可能不存在或已过期
+	FailedInstructionIDs []string `json:"failed_instruction_ids" dc:"获取失败的指令ID列表"`
+}

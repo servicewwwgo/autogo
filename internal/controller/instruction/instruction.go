@@ -41,3 +41,13 @@ func (c *ControllerV1) GetResult(ctx context.Context, req *v1.GetResultReq) (res
 	g.Log().Infof(ctx, "收到获取指令执行结果请求: instruction_id=%s", req.InstructionID)
 	return logic.New().GetResult(ctx, req)
 }
+
+// GetResults 处理批量获取指令执行结果的HTTP请求
+// 接收HTTP请求，调用逻辑层根据指令ID列表批量查询执行结果
+// ctx: 请求上下文，包含请求信息和取消信号
+// req: 批量获取结果的请求参数，包含指令ID列表
+// 返回值: res是批量获取结果响应，包含成功获取的结果、仍在执行中的指令ID和获取失败的指令ID；err是错误信息（如果有）
+func (c *ControllerV1) GetResults(ctx context.Context, req *v1.GetResultsReq) (res *v1.GetResultsRes, err error) {
+	g.Log().Infof(ctx, "收到批量获取指令执行结果请求: instruction_count=%d", len(req.InstructionIDs))
+	return logic.New().GetResults(ctx, req)
+}
