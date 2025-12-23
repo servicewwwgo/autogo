@@ -85,8 +85,8 @@ func (s *sInstruction) Instruction(ctx context.Context, req *v1.InstructionReq) 
 	// 从服务层获取指令结果管理器实例
 	instructionResultManager := service.GetInstructionResultManager()
 
-	// 设置超时时间（默认30秒）
-	timeout := 30 * time.Second
+	// 设置超时时间（默认180秒）
+	timeout := 180 * time.Second
 	g.Log().Infof(ctx, "开始等待指令执行结果: node_id=%s, tab_id=%d, instruction_count=%d, timeout=%v", req.NodeID, req.TabID, len(req.Instructions), timeout)
 
 	// 收集所有指令的ID
@@ -244,8 +244,8 @@ func (s *sInstruction) GetResult(ctx context.Context, req *v1.GetResultReq) (*v1
 	// 从服务层获取指令结果管理器实例
 	instructionResultManager := service.GetInstructionResultManager()
 
-	// 设置超时时间（默认30秒）
-	defaultTimeout := 30 * time.Second
+	// 设置超时时间（默认180秒）
+	defaultTimeout := 180 * time.Second
 
 	// 等待指令执行结果（WaitResult 内部会先检查结果是否存在，存在则直接返回，不存在则等待）
 	result, err := instructionResultManager.WaitResult(req.InstructionID, defaultTimeout)
@@ -290,8 +290,8 @@ func (s *sInstruction) GetResults(ctx context.Context, req *v1.GetResultsReq) (*
 	// 从服务层获取指令结果管理器实例
 	instructionResultManager := service.GetInstructionResultManager()
 
-	// 设置超时时间（默认30秒）
-	defaultTimeout := 30 * time.Second
+	// 设置超时时间（默认180秒，最长等待180秒）
+	defaultTimeout := 180 * time.Second
 
 	// 创建结果收集通道（带缓冲，容量等于指令数量）
 	resultChan := make(chan struct {
