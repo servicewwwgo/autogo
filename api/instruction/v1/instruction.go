@@ -38,7 +38,7 @@ type InstructionReq struct {
 }
 
 // InstructionRes 是执行指令的响应结构
-// 只返回指令下发成功与否，不返回执行结果
+// 返回指令下发成功与否，以及已收到的执行结果和未完成的指令ID列表
 type InstructionRes struct {
 	// Meta 包含响应元数据，定义了响应内容类型为application/json
 	g.Meta `mime:"application/json"`
@@ -47,6 +47,13 @@ type InstructionRes struct {
 	Success bool `json:"success" dc:"指令下发是否成功"`
 	// Message 是响应消息，用于描述指令下发的结果
 	Message string `json:"message,omitempty" dc:"响应消息"`
+	// Results 是已收到的指令执行结果列表
+	// 在等待30秒期间收到的结果会包含在此列表中
+	Results []entity.InstructionResult `json:"results,omitempty" dc:"已收到的指令执行结果列表"`
+	// PendingInstructionIDs 是未完成的指令ID列表
+	// 如果30秒内未收到某些指令的结果，这些指令的ID会列在此处
+	// 用户可以通过GetResult API继续等待获取这些指令的结果
+	PendingInstructionIDs []string `json:"pending_instruction_ids,omitempty" dc:"未完成的指令ID列表"`
 }
 
 // GetResultReq 是获取指令执行结果的请求结构

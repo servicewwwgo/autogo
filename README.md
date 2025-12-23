@@ -19,7 +19,7 @@
 
 - 🌐 **节点管理**: 支持多个浏览器节点通过 WebSocket 连接，实时管理节点状态
 - 📑 **标签页管理**: 管理每个节点下的浏览器标签页，支持标签页的创建、删除和查询
-- 🎯 **指令执行**: 支持在指定标签页上执行指令列表，支持延迟、重试、超时等参数
+- 🎯 **指令执行**: 支持在指定标签页上执行指令列表，支持延迟、重试、超时等参数，自动等待执行结果（最多30秒），支持异步获取未完成的指令结果
 - 🔧 **CDP 命令**: 支持执行 Chrome DevTools Protocol 命令，直接与浏览器进行底层交互
 - 🔄 **实时通信**: 基于 WebSocket 的双向通信，支持心跳保活
 - 📊 **结果管理**: 异步执行结果管理，支持超时等待和结果查询
@@ -237,6 +237,81 @@ POST /api/instruction/{node_id}/{tabId}
 
 详细指令类型说明请参考 [examples/instruction-examples.md](examples/instruction-examples.md)
 
+**响应说明**:
+- 指令下发后，系统会自动等待所有指令的执行结果（最多等待30秒）
+- 如果30秒内收到所有指令的结果，响应中会包含所有结果
+- 如果30秒内未收到部分指令的结果，响应中会包含已收到的结果和未完成的指令ID列表
+- 对于未完成的指令，可以通过 `GetResult` API 继续等待获取结果
+
+**响应示例**（全部完成）:
+```json
+{
+  "code": 0,
+  "message": "success",
+  "data": {
+    "success": true,
+    "message": "指令已成功下发，已收到 2/2 个结果",
+    "results": [
+      {
+        "tabId": 1,
+        "instructionID": "inst-001",
+        "success": true,
+        "error": "",
+        "duration": 150,
+        "data": {}
+      },
+      {
+        "tabId": 1,
+        "instructionID": "inst-002",
+        "success": true,
+        "error": "",
+        "duration": 200,
+        "data": {}
+      }
+    ],
+    "pending_instruction_ids": []
+  }
+}
+```
+
+**响应示例**（部分完成）:
+```json
+{
+  "code": 0,
+  "message": "success",
+  "data": {
+    "success": true,
+    "message": "指令已成功下发，已收到 1/2 个结果，1 个指令结果未完成，可通过GetResult API继续获取",
+    "results": [
+      {
+        "tabId": 1,
+        "instructionID": "inst-001",
+        "success": true,
+        "error": "",
+        "duration": 150,
+        "data": {}
+      }
+    ],
+    "pending_instruction_ids": ["inst-002"]
+  }
+}
+```
+
+#### 获取指令执行结果
+
+```http
+GET /api/instruction/result/{instruction_id}
+```
+
+**路径参数**:
+- `instruction_id` (string, required): 指令ID
+
+**说明**:
+- 用于获取指定指令的执行结果
+- 如果结果已存在，立即返回
+- 如果结果不存在，会等待结果返回（最多等待30秒）
+- 适用于获取在执行指令API中未完成的指令结果
+
 **响应示例**:
 ```json
 {
@@ -244,16 +319,11 @@ POST /api/instruction/{node_id}/{tabId}
   "message": "success",
   "data": {
     "tabId": 1,
-    "results": [
-      {
-        "tabId": "1",
-        "instructionID": "inst-001",
-        "success": true,
-        "error": "",
-        "duration": 150,
-        "data": {}
-      }
-    ]
+    "instructionID": "inst-002",
+    "success": true,
+    "error": "",
+    "duration": 200,
+    "data": {}
   }
 }
 ```

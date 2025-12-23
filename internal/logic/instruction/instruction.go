@@ -5,6 +5,7 @@ package instruction
 import (
 	"context"
 	"fmt"
+	"sync"
 	"time"
 
 	v1 "node/api/instruction/v1"
@@ -80,7 +81,147 @@ func (s *sInstruction) Instruction(ctx context.Context, req *v1.InstructionReq) 
 	// 记录日志，记录成功发送的指令信息
 	g.Log().Infof(ctx, "指令已发送: node_id=%s, tab_id=%d, instruction_count=%d", req.NodeID, req.TabID, len(req.Instructions))
 
-	return &v1.InstructionRes{Success: true, Message: "指令已成功下发"}, nil
+	// 从服务层获取指令结果管理器实例
+	instructionResultManager := service.GetInstructionResultManager()
+
+	// 设置超时时间（默认30秒）
+	timeout := 30 * time.Second
+	g.Log().Infof(ctx, "开始等待指令执行结果: node_id=%s, tab_id=%d, instruction_count=%d, timeout=%v", req.NodeID, req.TabID, len(req.Instructions), timeout)
+
+	// 收集所有指令的ID
+	instructionIDs := make([]string, 0, len(req.Instructions))
+
+	for _, instruction := range req.Instructions {
+		if instruction.InstructionID != "" {
+			instructionIDs = append(instructionIDs, instruction.InstructionID)
+		}
+	}
+
+	// 如果没有指令ID，直接返回成功
+	if len(instructionIDs) == 0 {
+		g.Log().Warningf(ctx, "指令列表中没有有效的指令ID，跳过等待结果")
+		return &v1.InstructionRes{
+			Success: true,
+			Message: "指令已成功下发（无指令ID，跳过等待结果）",
+		}, nil
+	}
+
+	// 创建超时上下文
+	timeoutCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	// 创建结果收集通道（带缓冲，容量等于指令数量）
+	resultChan := make(chan struct {
+		instructionID string
+		result        *entity.InstructionResult
+		err           error
+	}, len(instructionIDs))
+
+	// 使用WaitGroup确保所有WaitResult调用完成
+	var wg sync.WaitGroup
+	wg.Add(len(instructionIDs))
+
+	// 并发执行所有WaitResult调用，每个调用都在WaitGroup管理下
+	for _, instructionID := range instructionIDs {
+		go func(id string) {
+			// WaitResult调用在WaitGroup管理下执行
+			defer wg.Done()
+
+			// 等待指令执行结果（WaitResult内部有自己的超时机制）
+			result, err := instructionResultManager.WaitResult(id, timeout)
+
+			// 尝试发送结果到通道（使用select避免通道关闭后panic）
+			select {
+			case resultChan <- struct {
+				instructionID string
+				result        *entity.InstructionResult
+				err           error
+			}{instructionID: id, result: result, err: err}:
+				// 成功发送结果
+			case <-timeoutCtx.Done():
+				// 主循环已超时，使用非阻塞发送避免阻塞
+				select {
+				case resultChan <- struct {
+					instructionID string
+					result        *entity.InstructionResult
+					err           error
+				}{instructionID: id, result: result, err: err}:
+					// 成功发送延迟的结果
+				default:
+					// 通道已满或已关闭，丢弃结果（用户可以通过GetResult API获取）
+				}
+			}
+		}(instructionID)
+	}
+
+	// 启动goroutine：等待所有WaitResult完成，然后关闭通道
+	go func() {
+		wg.Wait()
+		// 安全关闭通道（此时所有goroutine都已完成，不会再有发送操作）
+		close(resultChan)
+	}()
+
+	// 收集结果
+	results := make([]entity.InstructionResult, 0)
+	completedIDs := make(map[string]bool)
+
+	// 从通道接收结果，直到通道关闭或超时
+	for {
+		select {
+		case res, ok := <-resultChan:
+			if !ok {
+				// 通道已关闭，所有WaitResult调用都已完成
+				goto done
+			}
+
+			// 无论成功还是失败，都标记为已完成
+			completedIDs[res.instructionID] = true
+
+			if res.err == nil && res.result != nil {
+				// 成功收到结果
+				results = append(results, *res.result)
+				g.Log().Infof(ctx, "收到指令执行结果: instruction_id=%s, success=%v", res.instructionID, res.result.Success)
+			} else {
+				// 等待失败（可能是超时）
+				g.Log().Warningf(ctx, "等待指令执行结果失败: instruction_id=%s, error=%v", res.instructionID, res.err)
+			}
+
+			// 如果已收到所有结果，提前退出
+			if len(completedIDs) >= len(instructionIDs) {
+				goto done
+			}
+
+		case <-timeoutCtx.Done():
+			// 超时，停止等待（WaitGroup中的goroutine会继续运行直到完成）
+			g.Log().Warningf(ctx, "等待指令执行结果超时: node_id=%s, tab_id=%d, received=%d, total=%d", req.NodeID, req.TabID, len(completedIDs), len(instructionIDs))
+			goto done
+		}
+	}
+
+done:
+	// 收集未完成的指令ID
+	pendingIDs := make([]string, 0)
+	for _, instructionID := range instructionIDs {
+		if !completedIDs[instructionID] {
+			pendingIDs = append(pendingIDs, instructionID)
+		}
+	}
+
+	// 构建响应消息
+	message := fmt.Sprintf("指令已成功下发，已收到 %d/%d 个结果", len(results), len(instructionIDs))
+
+	if len(pendingIDs) > 0 {
+		message += fmt.Sprintf("，%d 个指令结果未完成，可通过GetResult API继续获取", len(pendingIDs))
+	}
+
+	g.Log().Infof(ctx, "指令执行结果收集完成: node_id=%s, tab_id=%d, received=%d, pending=%d", req.NodeID, req.TabID, len(results), len(pendingIDs))
+
+	return &v1.InstructionRes{
+		Success:               true,
+		Message:               message,
+		Results:               results,
+		PendingInstructionIDs: pendingIDs,
+	}, nil
 }
 
 // GetResult 根据指令ID获取指令执行结果

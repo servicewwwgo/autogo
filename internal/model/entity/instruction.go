@@ -21,7 +21,9 @@ type Instruction struct {
 	IgnoreError bool `json:"ignoreError,omitempty"`
 	// CreatedAt 是指令创建的时间戳，用于记录指令的创建时间
 	CreatedAt int64 `json:"created_at,omitempty"`
-	//
+	// Params 是指令的参数映射表，用于存储指令类型特定的参数
+	// 不同的指令类型会有不同的参数结构，例如导航指令需要url参数，输入指令需要text参数等
+	// 类型为map[string]any，可以灵活存储各种类型的参数值
 	Params map[string]any `json:"params,omitempty" dc:"指令参数"`
 }
 
