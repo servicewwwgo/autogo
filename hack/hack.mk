@@ -10,6 +10,26 @@ up: cli.install
 build: cli.install
 	@gf build -ew
 
+# Build Linux (CentOS) binary.
+.PHONY: build-linux
+build-linux:
+	@echo "开始编译 Linux (CentOS) 版本..."
+	@GOOS=linux GOARCH=amd64 go build -o node-linux main.go
+	@echo "编译完成！输出文件: node-linux"
+	@ls -lh node-linux 2>/dev/null || echo "文件已生成: node-linux"
+
+# Build Windows binary.
+.PHONY: build-windows
+build-windows:
+	@echo "开始编译 Windows 版本..."
+	@GOOS=windows GOARCH=amd64 go build -o node.exe main.go
+	@echo "编译完成！输出文件: node.exe"
+
+# Build all platforms.
+.PHONY: build-all
+build-all: build-linux build-windows
+	@echo "所有平台编译完成！"
+
 # Parse api and generate controller/sdk.
 .PHONY: ctrl
 ctrl: cli.install

@@ -30,6 +30,8 @@ type WebSocketServer struct {
 	instructionResultManager *manager.InstructionResultManager
 	// cdpResultManager 是CDP执行结果管理器，用于存储和管理Chrome DevTools Protocol命令执行的结果
 	cdpResultManager *manager.CDPResultManager
+	// httpResultManager 是HTTP执行结果管理器，用于存储和管理HTTP请求执行的结果
+	httpResultManager *manager.HTTPResultManager
 	// upgrader 是WebSocket升级器，用于将HTTP连接升级为WebSocket连接
 	upgrader websocket.Upgrader
 	// clients 是客户端连接映射表，key为node_id（节点ID），value为客户端连接对象
@@ -63,18 +65,21 @@ type Client struct {
 // tabManager: 标签页管理器实例，用于管理标签页状态
 // instructionResultManager: 指令执行结果管理器实例，用于存储指令执行结果
 // cdpResultManager: CDP执行结果管理器实例，用于存储CDP命令执行结果
+// httpResultManager: HTTP执行结果管理器实例，用于存储HTTP请求执行结果
 // 返回值: 初始化完成的WebSocket服务器实例
 func NewWebSocketServer(
 	nodeManager *manager.NodeManager,
 	tabManager *manager.TabManager,
 	instructionResultManager *manager.InstructionResultManager,
 	cdpResultManager *manager.CDPResultManager,
+	httpResultManager *manager.HTTPResultManager,
 ) *WebSocketServer {
 	return &WebSocketServer{
 		nodeManager:              nodeManager,
 		tabManager:               tabManager,
 		instructionResultManager: instructionResultManager,
 		cdpResultManager:         cdpResultManager,
+		httpResultManager:        httpResultManager,
 		// 配置WebSocket升级器，设置读写缓冲区大小和来源检查函数
 		upgrader: websocket.Upgrader{
 			ReadBufferSize:  1024, // 读缓冲区大小为1024字节
@@ -402,6 +407,9 @@ func (c *Client) handleMessage(message []byte) {
 	case consts.MsgTypeCDP:
 		// 处理CDP命令执行结果消息
 		c.handleCDPMessage(message)
+	case consts.MsgTypeHttp:
+		// 处理HTTP请求执行结果消息
+		c.handleHTTPMessage(message)
 	default:
 		// 未知消息类型，记录警告
 		g.Log().Warningf(context.Background(), "未知消息类型: %s", msg.Type)
@@ -532,20 +540,42 @@ func (c *Client) handleCDPMessage(message []byte) {
 		return
 	}
 
-	// 如果消息包含执行结果（成功或包含数据），添加到CDP执行结果管理器
-	if cdpMsg.Data.Success || cdpMsg.Data.Data != nil {
-		g.Log().Infof(context.Background(), "收到CDP命令执行结果: node_id=%s, type=%s, id=%s, success=%v", c.nodeID, cdpMsg.Data.Type, cdpMsg.Data.ID, cdpMsg.Data.Success)
+	g.Log().Infof(context.Background(), "收到CDP命令执行结果: node_id=%s, id=%s, type=%s, success=%v", c.nodeID, cdpMsg.Data.ID, cdpMsg.Data.Type, cdpMsg.Data.Success)
 
-		// 转换为CDPResult结构并添加到管理器，等待HTTP请求获取结果
-		result := &entity.CDPResult{
-			Type:    cdpMsg.Data.Type,    // CDP命令类型
-			ID:      cdpMsg.Data.ID,      // CDP命令ID
-			Success: cdpMsg.Data.Success, // 执行是否成功
-			Data:    cdpMsg.Data.Data,    // 返回数据
-		}
-
-		c.server.cdpResultManager.AddResult(cdpMsg.Data.ID, result)
+	// 转换为CDPResult结构并添加到管理器，等待HTTP请求获取结果
+	result := &entity.CDPResult{
+		Type:    cdpMsg.Data.Type,    // CDP命令类型
+		ID:      cdpMsg.Data.ID,      // CDP命令ID
+		Success: cdpMsg.Data.Success, // 执行是否成功
+		Data:    cdpMsg.Data.Data,    // 返回数据
 	}
+
+	c.server.cdpResultManager.AddResult(cdpMsg.Data.ID, result)
+}
+
+// handleHTTPMessage 处理HTTP请求执行结果消息
+// 解析HTTP请求执行结果消息，将结果添加到HTTP执行结果管理器
+// message: HTTP请求执行结果消息的JSON字节数组
+func (c *Client) handleHTTPMessage(message []byte) {
+	var httpMsg entity.WSHTTPResponse
+
+	// 解析HTTP请求执行结果消息
+	if err := json.Unmarshal(message, &httpMsg); err != nil {
+		g.Log().Errorf(context.Background(), "HTTP消息解析失败: %v", err)
+		return
+	}
+
+	g.Log().Infof(context.Background(), "收到HTTP请求执行结果: node_id=%s, id=%s, type=%s, success=%v", c.nodeID, httpMsg.Data.ID, httpMsg.Data.Type, httpMsg.Data.Success)
+
+	// 转换为HTTPResult结构并添加到管理器，等待HTTP请求获取结果
+	result := &entity.HTTPResult{
+		Type:    httpMsg.Data.Type,    // HTTP请求类型
+		ID:      httpMsg.Data.ID,      // HTTP请求ID
+		Success: httpMsg.Data.Success, // 执行是否成功
+		Data:    httpMsg.Data.Data,    // 返回数据
+	}
+
+	c.server.httpResultManager.AddResult(httpMsg.Data.ID, result)
 }
 
 // handleErrorMessage 处理错误消息

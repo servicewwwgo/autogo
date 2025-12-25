@@ -22,6 +22,8 @@ var (
 	instructionResultManager *manager.InstructionResultManager
 	// cdpResultManager 是CDP执行结果管理器实例，负责存储和管理Chrome DevTools Protocol命令执行的结果
 	cdpResultManager *manager.CDPResultManager
+	// httpResultManager 是HTTP执行结果管理器实例，负责存储和管理HTTP请求执行的结果
+	httpResultManager *manager.HTTPResultManager
 	// wsServer 是WebSocket服务器实例，负责处理WebSocket连接和消息传输
 	wsServer *websocket.WebSocketServer
 )
@@ -45,7 +47,10 @@ func InitManagers() {
 	cdpResultManager = manager.NewCDPResultManager()
 	g.Log().Infof(ctx, "CDP结果管理器初始化完成")
 	
-	wsServer = websocket.NewWebSocketServer(nodeManager, tabManager, instructionResultManager, cdpResultManager)
+	httpResultManager = manager.NewHTTPResultManager()
+	g.Log().Infof(ctx, "HTTP结果管理器初始化完成")
+	
+	wsServer = websocket.NewWebSocketServer(nodeManager, tabManager, instructionResultManager, cdpResultManager, httpResultManager)
 	g.Log().Infof(ctx, "WebSocket服务器初始化完成")
 	
 	g.Log().Infof(ctx, "所有管理器和服务实例初始化完成")
@@ -73,6 +78,12 @@ func GetInstructionResultManager() *manager.InstructionResultManager {
 // 返回全局的CDP结果管理器，用于存储和查询Chrome DevTools Protocol命令执行的结果
 func GetCDPResultManager() *manager.CDPResultManager {
 	return cdpResultManager
+}
+
+// GetHTTPResultManager 获取HTTP执行结果管理器实例
+// 返回全局的HTTP结果管理器，用于存储和查询HTTP请求执行的结果
+func GetHTTPResultManager() *manager.HTTPResultManager {
+	return httpResultManager
 }
 
 // GetWebSocketServer 获取WebSocket服务器实例
