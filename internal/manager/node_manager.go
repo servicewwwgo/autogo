@@ -5,6 +5,7 @@ package manager
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"sort"
 	"sync"
 	"time"
@@ -69,13 +70,17 @@ type NodeManager struct {
 // 返回的实例可以立即使用。
 // 节点数据存储在 Redis 中，使用 Redis TTL 功能自动管理过期，默认 TTL 为 10 分钟。
 // 同时初始化内存中的节点名称到节点ID的映射，该映射的生命周期跟随节点在 Redis 的生命周期。
+// 在创建时会从 Redis 恢复所有已有节点并重建内存映射，确保服务重启后内存映射与 Redis 数据一致。
 //
 // Returns:
 //   - *NodeManager: 新的节点管理器实例
 func NewNodeManager() *NodeManager {
-	return &NodeManager{
+	nm := &NodeManager{
 		nameToIDs: make(map[string][]string),
 	}
+	// 从 Redis 恢复所有节点并重建内存映射
+	nm.restoreNameToIDsMapping()
+	return nm
 }
 
 // AddNode 添加或更新节点信息
@@ -88,7 +93,10 @@ func NewNodeManager() *NodeManager {
 // Args:
 //   - nodeID: 节点的唯一标识符
 //   - node: 包含节点信息的实体对象（节点类型、ID、名称、令牌等）
-func (nm *NodeManager) AddNode(nodeID string, node *entity.Node) {
+//
+// Returns:
+//   - error: 如果操作失败则返回错误，成功则返回nil
+func (nm *NodeManager) AddNode(nodeID string, node *entity.Node) error {
 	ctx := nm.getCtx()
 	redisKey := nodeRedisKeyPrefix + nodeID
 
@@ -102,21 +110,48 @@ func (nm *NodeManager) AddNode(nodeID string, node *entity.Node) {
 	jsonData, err := json.Marshal(node)
 	if err != nil {
 		g.Log().Errorf(ctx, "序列化节点信息失败: node_id=%s, error=%v", nodeID, err)
-		return
+		return fmt.Errorf("序列化节点信息失败: %w", err)
 	}
 
 	// 使用 Lua 脚本保证原子性：SET、SADD、EXPIRE 一起执行
+	// 添加重试机制，提高Redis连接不稳定时的可靠性
 	ttlSeconds := int64(nodeDefaultTTL.Seconds())
-	_, err = g.Redis().Do(ctx, "EVAL", luaScriptAddNode, 2, redisKey, nodeSetKey, string(jsonData), ttlSeconds, nodeID)
-	if err != nil {
-		g.Log().Errorf(ctx, "执行 Lua 脚本失败: node_id=%s, error=%v", nodeID, err)
-		return
+	maxRetries := 5 // 增加重试次数到5次
+	var redisErr error
+	for i := 0; i < maxRetries; i++ {
+		// 在重试前先测试Redis连接（除了第一次）
+		if i > 0 {
+			// 测试连接是否正常
+			_, pingErr := g.Redis().Do(ctx, "PING")
+			if pingErr != nil {
+				g.Log().Warningf(ctx, "Redis连接测试失败，等待重连: error=%v", pingErr)
+				// 连接失败时等待更长时间
+				time.Sleep(time.Duration(i) * 500 * time.Millisecond)
+			}
+		}
+
+		_, redisErr = g.Redis().Do(ctx, "EVAL", luaScriptAddNode, 2, redisKey, nodeSetKey, string(jsonData), ttlSeconds, nodeID)
+		if redisErr == nil {
+			break // 成功，退出重试循环
+		}
+		if i < maxRetries-1 {
+			// 不是最后一次重试，等待后重试
+			// 递增延迟：500ms, 1000ms, 1500ms, 2000ms
+			retryDelay := time.Duration(i+1) * 500 * time.Millisecond
+			g.Log().Warningf(ctx, "执行 Lua 脚本失败，正在重试 (%d/%d): node_id=%s, error=%v, 延迟=%v", i+1, maxRetries, nodeID, redisErr, retryDelay)
+			time.Sleep(retryDelay)
+		}
+	}
+	if redisErr != nil {
+		g.Log().Errorf(ctx, "执行 Lua 脚本失败（已重试%d次）: node_id=%s, error=%v", maxRetries, nodeID, redisErr)
+		return fmt.Errorf("执行 Lua 脚本失败: %w", redisErr)
 	}
 
 	// 更新内存映射
 	nm.updateNameToIDsMapping(nodeID, oldNodeName, node.NodeName)
 
 	g.Log().Infof(ctx, "节点已添加/更新: node_id=%s, node_name=%s", nodeID, node.NodeName)
+	return nil
 }
 
 // RemoveNode 移除指定ID的节点
@@ -556,6 +591,61 @@ func (nm *NodeManager) removeNodeIDFromMappingByID(nodeID string) {
 			break
 		}
 	}
+}
+
+// restoreNameToIDsMapping 从 Redis 恢复所有节点并重建内存映射
+//
+// 在服务启动时调用，确保内存映射与 Redis 中的数据一致。
+// 如果 Redis 中没有节点数据或恢复失败，内存映射将保持为空。
+// 先获取所有节点数据，然后加锁更新内存映射，减少锁持有时间。
+func (nm *NodeManager) restoreNameToIDsMapping() {
+	ctx := nm.getCtx()
+
+	// 从 Redis Set 获取所有节点ID
+	nodeIDs := nm.getAllNodeIDs()
+	if len(nodeIDs) == 0 {
+		g.Log().Infof(ctx, "Redis 中没有节点数据，内存映射保持为空")
+		return
+	}
+
+	// 先获取所有节点信息（不加锁，避免长时间持有锁）
+	nodeMap := make(map[string]*entity.Node) // key: nodeID, value: node
+	for _, nodeID := range nodeIDs {
+		if node, exists := nm.GetNode(nodeID); exists {
+			nodeMap[nodeID] = node
+		}
+	}
+
+	// 重建内存映射（加锁更新）
+	nm.rwmu.Lock()
+	defer nm.rwmu.Unlock()
+
+	restoredCount := 0
+	for nodeID, node := range nodeMap {
+		nodeName := node.NodeName
+		if nodeName != "" {
+			if nodeIDs, exists := nm.nameToIDs[nodeName]; exists {
+				// 检查是否已存在该节点ID
+				found := false
+				for _, id := range nodeIDs {
+					if id == nodeID {
+						found = true
+						break
+					}
+				}
+				if !found {
+					nm.nameToIDs[nodeName] = append(nodeIDs, nodeID)
+					restoredCount++
+				}
+			} else {
+				// 创建新的映射
+				nm.nameToIDs[nodeName] = []string{nodeID}
+				restoredCount++
+			}
+		}
+	}
+
+	g.Log().Infof(ctx, "从 Redis 恢复节点内存映射完成: 恢复节点数=%d, 总节点数=%d", restoredCount, len(nodeIDs))
 }
 
 // getCtx 获取上下文对象，用于日志记录

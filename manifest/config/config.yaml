@@ -14,27 +14,29 @@ logger:
   # all: 显示所有日志（调试时使用）
   # dev: 开发环境日志
   # prod: 生产环境日志（只显示错误和警告）
-  level: "all"
-  stdout: true
+  level: "prod"
+  stdout: false
   # 日志文件配置
   path: "logs"
   file: "{Y-m-d}.log"
   # 日志格式
   format: "{datetime} {level} {content}"
 
-# https://goframe.org/docs/core/gdb-config-file
-database:
-  default:
-    link: "mysql:root:12345678@tcp(127.0.0.1:3306)/test"
-    # 调试时启用SQL日志
-    debug: false
-
 # https://goframe.org/docs/core/gredis-config
 redis:
   default:
-    address: "10.0.0.122:6379"
+    address: "127.0.0.1:6379"
     pass: "difyai123456"
     db: 0
+    # 连接池配置，提高连接稳定性
+    minIdle: 5
+    maxIdle: 10
+    maxActive: 20
+    idleTimeout: 10
+    maxConnLifetime: 1800
+    dialTimeout: 5
+    readTimeout: 30 # 增加读取超时，Lua脚本可能需要更长时间
+    writeTimeout: 30 # 增加写入超时
 
 # JWT认证配置
 jwt:

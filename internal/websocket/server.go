@@ -438,8 +438,31 @@ func (c *Client) handleLoginMessage(message []byte) {
 		NodeToken: loginMsg.Data.NodeToken, // 节点令牌
 	}
 
-	// 将节点添加到节点管理器
-	c.server.nodeManager.AddNode(loginMsg.Data.NodeID, node)
+	// 将节点添加到节点管理器（必须先成功写入Redis才能继续）
+	if err := c.server.nodeManager.AddNode(loginMsg.Data.NodeID, node); err != nil {
+		g.Log().Errorf(context.Background(), "添加节点到Redis失败: node_id=%s, error=%v", loginMsg.Data.NodeID, err)
+		// 构建并发送登录失败响应消息
+		response := entity.WSLoginResponse{
+			Type: consts.MsgTypeLogin,
+			Data: entity.LoginResponse{
+				Success: false,                  // 登录失败
+				Message: "登录失败: 无法保存节点信息到Redis", // 失败消息
+				Error:   err.Error(),            // 错误信息
+				NodeID:  loginMsg.Data.NodeID,   // 返回节点ID
+			},
+		}
+		// 尝试发送失败消息（此时nodeID还未设置，使用临时方式发送）
+		if data, err := json.Marshal(response); err == nil {
+			select {
+			case c.sendChan <- data:
+			default:
+				// 通道已满，记录警告
+				g.Log().Warningf(context.Background(), "发送登录失败消息时通道已满: node_id=%s", loginMsg.Data.NodeID)
+			}
+		}
+		return
+	}
+
 	// 注册客户端连接（此时会设置client.nodeID）
 	c.server.registerClient(loginMsg.Data.NodeID, c)
 
