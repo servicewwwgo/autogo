@@ -5,7 +5,6 @@ package instruction
 import (
 	"context"
 	"fmt"
-	"strings"
 	"sync"
 	"time"
 
@@ -33,34 +32,18 @@ func New() *sInstruction {
 // req: 执行指令的请求参数，包含节点ID、标签页ID和指令列表
 // 返回值: res是指令下发响应，包含下发是否成功；err是错误信息（如果有）
 func (s *sInstruction) Instruction(ctx context.Context, req *v1.InstructionReq) (res *v1.InstructionRes, err error) {
-	g.Log().Infof(ctx, "开始执行指令: node_id=%s, tab_id=%d, instruction_count=%d", req.NodeID, req.TabID, len(req.Instructions))
+	g.Log().Infof(ctx, "开始执行指令: node_id=%s, instruction_count=%d", req.NodeID, len(req.Instructions))
 
 	// 从服务层获取节点管理器实例
 	nodeManager := service.GetNodeManager()
 
 	// 检查节点是否在线，如果不在线则返回错误
-	if !nodeManager.IsNodeOnline(req.NodeID) {
+	if exists := nodeManager.IsNodeOnline(ctx, req.NodeID); !exists {
 		g.Log().Errorf(ctx, "节点不在线: node_id=%s", req.NodeID)
 		return nil, fmt.Errorf("节点不在线: node_id=%s", req.NodeID)
+	} else {
+		g.Log().Infof(ctx, "节点在线检查通过: node_id=%s", req.NodeID)
 	}
-
-	g.Log().Infof(ctx, "节点在线检查通过: node_id=%s", req.NodeID)
-
-	// 如果标签页ID不为0，则检查标签页是否存在
-	if req.TabID != 0 {
-		// 从服务层获取标签页管理器实例
-		tabManager := service.GetTabManager()
-
-		// 检查标签页是否存在，如果不存在则返回错误
-		_, exists := tabManager.GetTab(req.NodeID, req.TabID)
-
-		if !exists {
-			g.Log().Errorf(ctx, "标签页不存在: node_id=%s, tab_id=%d", req.NodeID, req.TabID)
-			return nil, fmt.Errorf("标签页不存在: node_id=%s, tab_id=%d", req.NodeID, req.TabID)
-		}
-	}
-
-	g.Log().Infof(ctx, "标签页存在检查通过: node_id=%s, tab_id=%d", req.NodeID, req.TabID)
 
 	// 从服务层获取WebSocket服务器实例
 	wsServer := service.GetWebSocketServer()
@@ -74,20 +57,20 @@ func (s *sInstruction) Instruction(ctx context.Context, req *v1.InstructionReq) 
 	}
 
 	// 通过WebSocket发送指令消息到指定节点
-	if err := wsServer.SendToNode(req.NodeID, instructionsMsg); err != nil {
+	if err := wsServer.SendToNode(ctx, req.NodeID, instructionsMsg); err != nil {
 		g.Log().Errorf(ctx, "发送指令失败: node_id=%s, error=%v", req.NodeID, err)
 		return nil, err
 	}
 
 	// 记录日志，记录成功发送的指令信息
-	g.Log().Infof(ctx, "指令已发送: node_id=%s, tab_id=%d, instruction_count=%d", req.NodeID, req.TabID, len(req.Instructions))
+	g.Log().Infof(ctx, "指令已发送: node_id=%s, instruction_count=%d", req.NodeID, len(req.Instructions))
 
 	// 从服务层获取指令结果管理器实例
 	instructionResultManager := service.GetInstructionResultManager()
 
 	// 设置超时时间（默认180秒）
 	timeout := 180 * time.Second
-	g.Log().Infof(ctx, "开始等待指令执行结果: node_id=%s, tab_id=%d, instruction_count=%d, timeout=%v", req.NodeID, req.TabID, len(req.Instructions), timeout)
+	g.Log().Infof(ctx, "开始等待指令执行结果: node_id=%s, instruction_count=%d, timeout=%v", req.NodeID, len(req.Instructions), timeout)
 
 	// 收集所有指令的ID
 	instructionIDs := make([]string, 0, len(req.Instructions))
@@ -129,7 +112,7 @@ func (s *sInstruction) Instruction(ctx context.Context, req *v1.InstructionReq) 
 			defer wg.Done()
 
 			// 等待指令执行结果（WaitResult内部有自己的超时机制）
-			result, err := instructionResultManager.WaitResult(id, timeout)
+			result, err := instructionResultManager.WaitResult(ctx, id, timeout)
 
 			// 尝试发送结果到通道（使用select避免通道关闭后panic）
 			select {
@@ -194,7 +177,7 @@ func (s *sInstruction) Instruction(ctx context.Context, req *v1.InstructionReq) 
 
 		case <-timeoutCtx.Done():
 			// 超时，停止等待（WaitGroup中的goroutine会继续运行直到完成）
-			g.Log().Warningf(ctx, "等待指令执行结果超时: node_id=%s, tab_id=%d, received=%d, total=%d", req.NodeID, req.TabID, len(completedIDs), len(instructionIDs))
+			g.Log().Warningf(ctx, "等待指令执行结果超时: node_id=%s, received=%d, total=%d", req.NodeID, len(completedIDs), len(instructionIDs))
 			goto done
 		}
 	}
@@ -215,7 +198,7 @@ done:
 		message += fmt.Sprintf("，%d 个指令结果未完成，可通过GetResult API继续获取", len(pendingIDs))
 	}
 
-	g.Log().Infof(ctx, "指令执行结果收集完成: node_id=%s, tab_id=%d, received=%d, pending=%d", req.NodeID, req.TabID, len(results), len(pendingIDs))
+	g.Log().Infof(ctx, "指令执行结果收集完成: node_id=%s, received=%d, pending=%d", req.NodeID, len(results), len(pendingIDs))
 
 	return &v1.InstructionRes{
 		Success:               true,
@@ -248,7 +231,7 @@ func (s *sInstruction) GetResult(ctx context.Context, req *v1.GetResultReq) (*v1
 	defaultTimeout := 180 * time.Second
 
 	// 等待指令执行结果（WaitResult 内部会先检查结果是否存在，存在则直接返回，不存在则等待）
-	result, err := instructionResultManager.WaitResult(req.InstructionID, defaultTimeout)
+	result, err := instructionResultManager.WaitResult(ctx, req.InstructionID, defaultTimeout)
 
 	if err != nil {
 		g.Log().Warningf(ctx, "获取指令执行结果失败: instruction_id=%s, error=%v", req.InstructionID, err)
@@ -257,117 +240,5 @@ func (s *sInstruction) GetResult(ctx context.Context, req *v1.GetResultReq) (*v1
 
 	g.Log().Infof(ctx, "获取指令执行结果成功: instruction_id=%s, success=%v", req.InstructionID, result.Success)
 
-	return &v1.GetResultRes{
-		InstructionResult: *result,
-	}, nil
-}
-
-// GetResults 批量获取指令执行结果
-//
-// 从指令结果管理器中批量查询指定指令ID列表的执行结果。
-// 对于每个指令ID，如果结果不存在，会等待结果返回（最多等待30秒）。
-// 返回成功获取的结果、仍在执行中的指令ID和获取失败的指令ID。
-//
-// Args:
-//   - ctx: 请求上下文，用于日志记录和请求取消
-//   - req: 批量获取结果的请求参数，包含指令ID列表
-//
-// Returns:
-//   - *v1.GetResultsRes: 批量获取结果响应，包含成功获取的结果、仍在执行中的指令ID和获取失败的指令ID
-//   - error: 错误信息（如果有）
-func (s *sInstruction) GetResults(ctx context.Context, req *v1.GetResultsReq) (*v1.GetResultsRes, error) {
-	g.Log().Infof(ctx, "开始批量获取指令执行结果: instruction_count=%d", len(req.InstructionIDs))
-
-	if len(req.InstructionIDs) == 0 {
-		g.Log().Warningf(ctx, "指令ID列表为空")
-		return &v1.GetResultsRes{
-			Results:               []entity.InstructionResult{},
-			PendingInstructionIDs: []string{},
-			FailedInstructionIDs:  []string{},
-		}, nil
-	}
-
-	// 从服务层获取指令结果管理器实例
-	instructionResultManager := service.GetInstructionResultManager()
-
-	// 设置超时时间（默认180秒，最长等待180秒）
-	defaultTimeout := 180 * time.Second
-
-	// 创建结果收集通道（带缓冲，容量等于指令数量）
-	resultChan := make(chan struct {
-		instructionID string
-		result        *entity.InstructionResult
-		err           error
-	}, len(req.InstructionIDs))
-
-	// 使用WaitGroup确保所有WaitResult调用完成
-	var wg sync.WaitGroup
-	wg.Add(len(req.InstructionIDs))
-
-	// 并发执行所有WaitResult调用，每个调用都在WaitGroup管理下
-	for _, instructionID := range req.InstructionIDs {
-		go func(id string) {
-			// WaitResult调用在WaitGroup管理下执行
-			defer wg.Done()
-
-			// 等待指令执行结果（WaitResult内部会先检查结果是否存在，存在则直接返回，不存在则等待）
-			result, err := instructionResultManager.WaitResult(id, defaultTimeout)
-
-			// 发送结果到通道
-			resultChan <- struct {
-				instructionID string
-				result        *entity.InstructionResult
-				err           error
-			}{instructionID: id, result: result, err: err}
-		}(instructionID)
-	}
-
-	// 启动goroutine：等待所有WaitResult完成，然后关闭通道
-	go func() {
-		wg.Wait()
-		// 安全关闭通道（此时所有goroutine都已完成，不会再有发送操作）
-		close(resultChan)
-	}()
-
-	// 收集结果
-	results := make([]entity.InstructionResult, 0)
-	pendingIDs := make([]string, 0)
-	failedIDs := make([]string, 0)
-
-	// 从通道接收结果，直到通道关闭
-	for res := range resultChan {
-		if res.err == nil && res.result != nil {
-			// 成功收到结果
-			results = append(results, *res.result)
-			g.Log().Infof(ctx, "收到指令执行结果: instruction_id=%s, success=%v", res.instructionID, res.result.Success)
-		} else {
-			// 等待失败（可能是超时或结果不存在）
-			// 检查是否是超时错误（通常超时意味着指令仍在执行中）
-			if res.err != nil {
-				// 判断错误类型：如果是超时，则加入pending列表；否则加入failed列表
-				errStr := res.err.Error()
-				// 检查错误信息中是否包含"超时"关键字
-				if strings.Contains(errStr, "超时") || strings.Contains(errStr, "timeout") || strings.Contains(errStr, "deadline exceeded") {
-					pendingIDs = append(pendingIDs, res.instructionID)
-					g.Log().Warningf(ctx, "指令仍在执行中: instruction_id=%s", res.instructionID)
-				} else {
-					failedIDs = append(failedIDs, res.instructionID)
-					g.Log().Warningf(ctx, "获取指令执行结果失败: instruction_id=%s, error=%v", res.instructionID, res.err)
-				}
-			} else {
-				// 没有错误但也没有结果，可能是结果不存在
-				failedIDs = append(failedIDs, res.instructionID)
-				g.Log().Warningf(ctx, "指令执行结果不存在: instruction_id=%s", res.instructionID)
-			}
-		}
-	}
-
-	g.Log().Infof(ctx, "批量获取指令执行结果完成: total=%d, success=%d, pending=%d, failed=%d",
-		len(req.InstructionIDs), len(results), len(pendingIDs), len(failedIDs))
-
-	return &v1.GetResultsRes{
-		Results:               results,
-		PendingInstructionIDs: pendingIDs,
-		FailedInstructionIDs:  failedIDs,
-	}, nil
+	return &v1.GetResultRes{InstructionResult: *result}, nil
 }

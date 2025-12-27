@@ -16,8 +16,6 @@ import (
 var (
 	// nodeManager 是节点管理器实例，负责管理所有浏览器节点的生命周期和状态
 	nodeManager *manager.NodeManager
-	// tabManager 是标签页管理器实例，负责管理所有浏览器标签页的创建、删除和状态跟踪
-	tabManager *manager.TabManager
 	// instructionResultManager 是指令执行结果管理器实例，负责存储和管理指令执行的结果
 	instructionResultManager *manager.InstructionResultManager
 	// cdpResultManager 是CDP执行结果管理器实例，负责存储和管理Chrome DevTools Protocol命令执行的结果
@@ -34,25 +32,22 @@ var (
 func InitManagers() {
 	ctx := context.Background()
 	g.Log().Infof(ctx, "开始初始化所有管理器和服务实例")
-	
-	nodeManager = manager.NewNodeManager()
+
+	nodeManager = manager.NewNodeManager(ctx)
 	g.Log().Infof(ctx, "节点管理器初始化完成")
-	
-	tabManager = manager.NewTabManager()
-	g.Log().Infof(ctx, "标签页管理器初始化完成")
-	
+
 	instructionResultManager = manager.NewInstructionResultManager()
 	g.Log().Infof(ctx, "指令结果管理器初始化完成")
-	
+
 	cdpResultManager = manager.NewCDPResultManager()
 	g.Log().Infof(ctx, "CDP结果管理器初始化完成")
-	
+
 	httpResultManager = manager.NewHTTPResultManager()
 	g.Log().Infof(ctx, "HTTP结果管理器初始化完成")
-	
-	wsServer = websocket.NewWebSocketServer(nodeManager, tabManager, instructionResultManager, cdpResultManager, httpResultManager)
+
+	wsServer = websocket.NewWebSocketServer(nodeManager, instructionResultManager, cdpResultManager, httpResultManager)
 	g.Log().Infof(ctx, "WebSocket服务器初始化完成")
-	
+
 	g.Log().Infof(ctx, "所有管理器和服务实例初始化完成")
 }
 
@@ -60,12 +55,6 @@ func InitManagers() {
 // 返回全局的节点管理器，用于管理浏览器节点的创建、删除和状态查询
 func GetNodeManager() *manager.NodeManager {
 	return nodeManager
-}
-
-// GetTabManager 获取标签页管理器实例
-// 返回全局的标签页管理器，用于管理浏览器标签页的创建、删除和状态查询
-func GetTabManager() *manager.TabManager {
-	return tabManager
 }
 
 // GetInstructionResultManager 获取指令执行结果管理器实例

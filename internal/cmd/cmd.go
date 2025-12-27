@@ -14,7 +14,6 @@ import (
 	"node/internal/controller/http"
 	"node/internal/controller/instruction"
 	"node/internal/controller/node"
-	"node/internal/controller/tab"
 	"node/internal/middleware"
 	"node/internal/service"
 )
@@ -52,7 +51,6 @@ var (
 				// 绑定所有API控制器
 				group.Bind(
 					node.NewV1(),        // 节点管理API：提供节点列表、创建、删除等操作
-					tab.NewV1(),         // 标签页管理API：提供标签页列表、创建、删除等操作
 					instruction.NewV1(), // 指令API：提供指令执行相关操作
 					cdp.NewV1(),         // CDP命令API：提供Chrome DevTools Protocol命令执行操作
 					http.NewV1(),        // HTTP请求API：提供HTTP请求执行操作

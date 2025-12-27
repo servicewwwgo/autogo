@@ -37,11 +37,12 @@ func (s *sCDP) CDP(ctx context.Context, req *v1.CDPReq) (res *v1.CDPRes, err err
 	nodeManager := service.GetNodeManager()
 
 	// 检查节点是否在线，如果不在线则返回错误
-	if !nodeManager.IsNodeOnline(req.NodeID) {
+	if exists := nodeManager.IsNodeOnline(ctx, req.NodeID); !exists {
 		g.Log().Errorf(ctx, "节点不在线: node_id=%s", req.NodeID)
 		return nil, fmt.Errorf("节点不在线: node_id=%s", req.NodeID)
+	} else {
+		g.Log().Infof(ctx, "节点在线检查通过: node_id=%s", req.NodeID)
 	}
-	g.Log().Infof(ctx, "节点在线检查通过: node_id=%s", req.NodeID)
 
 	// 从服务层获取WebSocket服务器实例
 	wsServer := service.GetWebSocketServer()
@@ -57,7 +58,7 @@ func (s *sCDP) CDP(ctx context.Context, req *v1.CDPReq) (res *v1.CDPRes, err err
 	}
 
 	// 通过WebSocket发送CDP命令消息到指定节点
-	if err := wsServer.SendToNode(req.NodeID, cdpMsg); err != nil {
+	if err := wsServer.SendToNode(ctx, req.NodeID, cdpMsg); err != nil {
 		g.Log().Errorf(ctx, "发送CDP命令失败: node_id=%s, error=%v", req.NodeID, err)
 		return nil, err
 	}
@@ -72,7 +73,7 @@ func (s *sCDP) CDP(ctx context.Context, req *v1.CDPReq) (res *v1.CDPRes, err err
 	g.Log().Infof(ctx, "开始等待CDP命令执行结果: node_id=%s, id=%s, timeout=%v", req.NodeID, req.ID, timeout)
 
 	// 等待CDP命令执行结果，如果超时则返回错误
-	result, err := cdpResultManager.WaitResult(req.ID, timeout)
+	result, err := cdpResultManager.WaitResult(ctx, req.ID, timeout)
 
 	if err != nil {
 		// 等待结果失败（可能是超时或节点断开连接）

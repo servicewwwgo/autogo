@@ -8,8 +8,7 @@ const (
 	MsgTypeLogin = "login"
 	// MsgTypeHeartbeat 是心跳消息类型，用于保持WebSocket连接活跃
 	MsgTypeHeartbeat = "heartbeat"
-	// MsgTypeTabs 是标签页消息类型，用于传输标签页相关的信息
-	MsgTypeTabs = "tabs"
+
 	// MsgTypeError 是错误消息类型，用于传输错误信息
 	MsgTypeError = "error"
 	// MsgTypeInstructions 是指令消息类型，用于传输指令执行相关的信息

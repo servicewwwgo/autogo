@@ -4,7 +4,7 @@ package instruction
 
 import (
 	"context"
-	"node/api/instruction/v1"
+	v1 "node/api/instruction/v1"
 )
 
 // IInstructionV1 是指令管理接口，定义了指令执行相关的所有API方法
@@ -23,12 +23,4 @@ type IInstructionV1 interface {
 	// req: 获取结果的请求参数，包含指令ID
 	// 返回值: res是指令执行结果响应；err是错误信息（如果结果不存在或其他错误）
 	GetResult(ctx context.Context, req *v1.GetResultReq) (res *v1.GetResultRes, err error)
-
-	// GetResults 批量获取指令执行结果
-	// 根据指令ID列表批量查询指令的执行结果
-	// ctx: 请求上下文，用于传递请求信息和取消信号
-	// req: 批量获取结果的请求参数，包含指令ID列表
-	// 返回值: res是批量获取结果响应，包含成功获取的结果、仍在执行中的指令ID和获取失败的指令ID；err是错误信息（如果有）
-	GetResults(ctx context.Context, req *v1.GetResultsReq) (res *v1.GetResultsRes, err error)
 }
-

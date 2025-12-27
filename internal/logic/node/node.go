@@ -38,7 +38,7 @@ func (s *sNode) NodeList(ctx context.Context, req *v1.NodeListReq) (res *v1.Node
 	nodeManager := service.GetNodeManager()
 
 	// 获取所有节点的列表
-	allNodes, total := nodeManager.GetAllNodeByPage(page, pageSize)
+	allNodes, total := nodeManager.GetAllNodeByPage(ctx, page, pageSize)
 
 	// 将节点实体转换为API响应格式的节点信息列表
 	list := make([]v1.NodeInfo, 0, len(allNodes))
@@ -78,28 +78,18 @@ func (s *sNode) NodeDetailByName(ctx context.Context, req *v1.NodeDetailByNameRe
 	nodeManager := service.GetNodeManager()
 
 	// 根据节点名称获取所有匹配的节点信息
-	nodes := nodeManager.GetNodesByName(nodeName)
-	if len(nodes) == 0 {
+	node, exists := nodeManager.GetNodeByName(ctx, nodeName)
+
+	if !exists {
 		g.Log().Warningf(ctx, "节点不存在: node_name=%s", nodeName)
 		return nil, fmt.Errorf("节点不存在: node_name=%s", nodeName)
 	}
 
-	// 将节点实体转换为API响应格式的节点信息列表
-	list := make([]v1.NodeInfo, 0, len(nodes))
-	for _, node := range nodes {
-		list = append(list, v1.NodeInfo{
-			NodeType:  node.NodeType,
-			NodeID:    node.NodeID,
-			NodeName:  node.NodeName,
-			NodeToken: node.NodeToken,
-		})
-	}
-
-	g.Log().Infof(ctx, "通过节点名称获取节点详情成功: node_name=%s, count=%d", nodeName, len(list))
+	g.Log().Infof(ctx, "通过节点名称获取节点详情成功: node_name=%s", nodeName)
 
 	// 返回节点详情响应
 	return &v1.NodeDetailByNameRes{
-		List:  list,
-		Total: len(list),
+		List:  []v1.NodeInfo{{NodeType: node.NodeType, NodeID: node.NodeID, NodeName: node.NodeName, NodeToken: node.NodeToken}},
+		Total: 1,
 	}, nil
 }

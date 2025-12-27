@@ -28,7 +28,7 @@ func NewV1() instruction.IInstructionV1 {
 // req: 执行指令的请求参数，包含节点ID、标签页ID和指令列表
 // 返回值: res是指令执行结果响应，包含所有指令的执行结果；err是错误信息（如果有）
 func (c *ControllerV1) Instruction(ctx context.Context, req *v1.InstructionReq) (res *v1.InstructionRes, err error) {
-	g.Log().Infof(ctx, "收到执行指令请求: node_id=%s, tab_id=%d, instruction_count=%d", req.NodeID, req.TabID, len(req.Instructions))
+	g.Log().Infof(ctx, "收到执行指令请求: node_id=%s, instruction_count=%d", req.NodeID, len(req.Instructions))
 	return logic.New().Instruction(ctx, req)
 }
 
@@ -40,14 +40,4 @@ func (c *ControllerV1) Instruction(ctx context.Context, req *v1.InstructionReq) 
 func (c *ControllerV1) GetResult(ctx context.Context, req *v1.GetResultReq) (res *v1.GetResultRes, err error) {
 	g.Log().Infof(ctx, "收到获取指令执行结果请求: instruction_id=%s", req.InstructionID)
 	return logic.New().GetResult(ctx, req)
-}
-
-// GetResults 处理批量获取指令执行结果的HTTP请求
-// 接收HTTP请求，调用逻辑层根据指令ID列表批量查询执行结果
-// ctx: 请求上下文，包含请求信息和取消信号
-// req: 批量获取结果的请求参数，包含指令ID列表
-// 返回值: res是批量获取结果响应，包含成功获取的结果、仍在执行中的指令ID和获取失败的指令ID；err是错误信息（如果有）
-func (c *ControllerV1) GetResults(ctx context.Context, req *v1.GetResultsReq) (res *v1.GetResultsRes, err error) {
-	g.Log().Infof(ctx, "收到批量获取指令执行结果请求: instruction_count=%d", len(req.InstructionIDs))
-	return logic.New().GetResults(ctx, req)
 }

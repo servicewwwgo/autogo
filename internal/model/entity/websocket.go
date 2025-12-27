@@ -108,15 +108,6 @@ type WSHeartbeatResponse struct {
 	Data HeartbeatResponse `json:"data"`
 }
 
-// WSTabsMessage 是WebSocket标签页消息结构
-// 用于在WebSocket连接中传输标签页信息
-type WSTabsMessage struct {
-	// Type 是消息类型，通常为"tabs"
-	Type string `json:"type"`
-	// Data 是标签页数据，包含Tab对象
-	Data Tab `json:"data"`
-}
-
 // WSInstructionsMessage 是WebSocket指令消息结构
 // 用于在WebSocket连接中传输指令列表
 // 支持多种指令类型，使用 any 类型以保持原始 JSON 格式
