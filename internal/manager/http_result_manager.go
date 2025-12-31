@@ -14,46 +14,45 @@ import (
 )
 
 type httpResultEntry struct {
-	result   *entity.HTTPResult
+	result   *entity.HttpResult
 	expireAt time.Time
 }
 
-// HTTPResultManager 是HTTP请求执行结果管理器，负责管理HTTP请求执行结果
+// HttpResultManager 是HTTP执行结果管理器，负责管理HTTP请求执行结果
 //
 // 功能特性:
 //   - 支持 HTTP 服务器等待结果和 WebSocket 服务器添加结果的异步通信模式
 //   - 使用通道机制实现结果的异步通知，支持超时等待
-//   - 结果数据存储在内存中，使用 TTL 管理过期
+//   - 结果数据存储在内存中，使用 TTL 自动管理过期
 //   - 每个 id 只保存一个结果，新结果会覆盖旧结果
 //
 // 注意: waiters 保留在内存中，因为通道无法序列化
-type HTTPResultManager struct {
-	// results 存储命令ID到结果及过期时间的映射
+type HttpResultManager struct {
+	// results 存储请求ID到结果及过期时间的映射
 	results map[string]*httpResultEntry
 	// waiters 是等待通道映射表
-	// key: id（命令ID）
+	// key: id（请求ID）
 	// value: 等待HTTP请求结果的通道，当 HTTP 服务器等待结果时创建，WebSocket 服务器添加结果时通过通道通知等待者
-	waiters map[string]chan *entity.HTTPResult
+	waiters map[string]chan *entity.HttpResult
 
 	// defaultTTL 是默认的结果保存时间
-	// 当结果保存到内存时，会使用此默认 TTL 设置过期时间
 	defaultTTL time.Duration
 
 	// mu 是读写锁，用于保护内存中的映射表的并发访问
 	mu sync.RWMutex
 }
 
-// NewHTTPResultManager 创建并返回一个新的HTTP请求执行结果管理器实例
+// NewHttpResultManager 创建并返回一个新的HTTP执行结果管理器实例
 //
-// 初始化空的等待通道映射表与结果映射表，返回的实例可以立即使用。
+// 初始化空的等待通道、结果映射表，返回的实例可以立即使用。
 // 默认 TTL 为 30 分钟，结果数据存储在内存中，使用 TTL 自动管理过期。
 //
 // Returns:
-//   - *HTTPResultManager: 新的HTTP请求执行结果管理器实例
-func NewHTTPResultManager() *HTTPResultManager {
-	return &HTTPResultManager{
+//   - *HttpResultManager: 新的HTTP执行结果管理器实例
+func NewHttpResultManager() *HttpResultManager {
+	return &HttpResultManager{
 		results:    make(map[string]*httpResultEntry),
-		waiters:    make(map[string]chan *entity.HTTPResult),
+		waiters:    make(map[string]chan *entity.HttpResult),
 		defaultTTL: 30 * time.Minute,
 	}
 }
@@ -64,13 +63,9 @@ func NewHTTPResultManager() *HTTPResultManager {
 // 如果有等待者，则通过通道通知等待者。
 //
 // Args:
-//   - ctx: 上下文对象
-//   - id: 命令ID，标识结果所属的HTTP请求
+//   - id: 请求ID，标识结果所属的HTTP请求
 //   - result: 包含HTTP请求执行结果的实体对象
-//
-// Returns:
-//   - error: 如果操作失败则返回错误，成功则返回nil
-func (hrm *HTTPResultManager) AddResult(ctx context.Context, id string, result *entity.HTTPResult) error {
+func (hrm *HttpResultManager) AddResult(ctx context.Context, id string, result *entity.HttpResult) error {
 	hrm.mu.Lock()
 	defer hrm.mu.Unlock()
 
@@ -79,7 +74,7 @@ func (hrm *HTTPResultManager) AddResult(ctx context.Context, id string, result *
 		expireAt: time.Now().Add(hrm.defaultTTL),
 	}
 
-	g.Log().Infof(ctx, "HTTP执行结果已添加: id=%s, success=%v", id, result.Success)
+	g.Log().Infof(ctx, "HTTP执行结果已添加: id=%s", id)
 
 	// 如果有等待者，通知等待者
 	if waiter, exists := hrm.waiters[id]; exists {
@@ -105,14 +100,13 @@ func (hrm *HTTPResultManager) AddResult(ctx context.Context, id string, result *
 // 注意：结果是一次性消费的，获取后会被删除。如果有多个等待者，只有第一个能获取到结果。
 //
 // Args:
-//   - ctx: 上下文对象
-//   - id: 命令ID，标识要等待的结果所属的HTTP请求
+//   - id: 请求ID，标识要等待的结果所属的HTTP请求
 //   - timeout: 超时时间，如果在此时间内未收到结果，将返回超时错误
 //
 // Returns:
-//   - *entity.HTTPResult: HTTP执行结果（如果成功）
+//   - *entity.HttpResult: HTTP执行结果（如果成功）
 //   - error: 错误信息（如果超时或失败）
-func (hrm *HTTPResultManager) WaitResult(ctx context.Context, id string, timeout time.Duration) (*entity.HTTPResult, error) {
+func (hrm *HttpResultManager) WaitResult(ctx context.Context, id string, timeout time.Duration) (*entity.HttpResult, error) {
 	// 先检查是否已有结果，避免不必要的等待
 	if result, exists := hrm.GetResult(ctx, id); exists {
 		// 删除结果，确保一次性消费
@@ -125,25 +119,27 @@ func (hrm *HTTPResultManager) WaitResult(ctx context.Context, id string, timeout
 	// 创建等待通道
 	hrm.mu.Lock()
 	waiter, exists := hrm.waiters[id]
-	if !exists {
-		// 创建新的等待通道
-		waiter = make(chan *entity.HTTPResult, 1)
-		hrm.waiters[id] = waiter
-	} else {
+
+	if exists {
 		// 如果通道已存在，可能是之前的等待者超时了但通道还在
 		// 为了安全起见，检查通道是否有数据，如果有则重新创建
 		select {
 		case result := <-waiter:
 			// 通道中有数据，说明之前的等待者已经超时，但结果刚到达
 			// 重新创建通道，并将结果放回去（让当前等待者获取）
-			waiter = make(chan *entity.HTTPResult, 1)
+			waiter = make(chan *entity.HttpResult, 1)
 			hrm.waiters[id] = waiter
 			// 将结果放回通道，让当前等待者获取
 			waiter <- result
 		default:
 			// 通道正常且为空，可以继续使用
 		}
+	} else {
+		// 创建新的等待通道
+		waiter = make(chan *entity.HttpResult, 1)
+		hrm.waiters[id] = waiter
 	}
+
 	hrm.mu.Unlock()
 
 	// 设置超时上下文
@@ -169,24 +165,22 @@ func (hrm *HTTPResultManager) WaitResult(ctx context.Context, id string, timeout
 		hrm.mu.Lock()
 		delete(hrm.waiters, id)
 		hrm.mu.Unlock()
-
 		g.Log().Warningf(ctx, "等待HTTP执行结果超时: id=%s, timeout=%v", id, timeout)
-		return nil, fmt.Errorf("等待HTTP执行结果超时: id=%s, timeout=%v", id, timeout)
+		return nil, fmt.Errorf("等待HTTP执行结果超时: %w", timeoutCtx.Err())
 	}
 }
 
 // GetResult 获取HTTP请求执行结果（不等待，立即返回）
 //
-// 如果结果存在且未过期则返回结果和 true，如果不存在或过期则返回 nil 和 false。
+// 如果结果存在则返回结果和 true，如果不存在则返回 nil 和 false。
 //
 // Args:
-//   - ctx: 上下文对象
-//   - id: 命令ID，标识要查询的结果所属的HTTP请求
+//   - id: 请求ID，标识要查询的结果所属的HTTP请求
 //
 // Returns:
-//   - *entity.HTTPResult: HTTP执行结果（如果存在）
+//   - *entity.HttpResult: HTTP执行结果（如果存在）
 //   - bool: 是否存在标志（true 表示存在，false 表示不存在）
-func (hrm *HTTPResultManager) GetResult(ctx context.Context, id string) (*entity.HTTPResult, bool) {
+func (hrm *HttpResultManager) GetResult(ctx context.Context, id string) (*entity.HttpResult, bool) {
 	hrm.mu.Lock()
 	defer hrm.mu.Unlock()
 
@@ -196,8 +190,8 @@ func (hrm *HTTPResultManager) GetResult(ctx context.Context, id string) (*entity
 		return nil, false
 	}
 
-	if hrm.isExpired(ctx, entry) {
-		hrm.removeResultUnsafeLocked(ctx, id)
+	if hrm.isExpired(entry) {
+		hrm.removeResultUnsafeLocked(id)
 		return nil, false
 	}
 
@@ -205,21 +199,17 @@ func (hrm *HTTPResultManager) GetResult(ctx context.Context, id string) (*entity
 	return entry.result, true
 }
 
-// RemoveResult 移除指定命令ID的HTTP执行结果
+// RemoveResult 移除指定请求ID的HTTP执行结果
 //
-// 从内存中删除对应的结果。
+// 从内存中删除对应的结果，并清理等待通道。
 //
 // Args:
-//   - ctx: 上下文对象
-//   - id: 命令ID，标识要移除的结果所属的HTTP请求
-//
-// Returns:
-//   - error: 如果操作失败则返回错误，成功则返回nil
-func (hrm *HTTPResultManager) RemoveResult(ctx context.Context, id string) error {
+//   - id: 请求ID，标识要移除的结果所属的HTTP请求
+func (hrm *HttpResultManager) RemoveResult(ctx context.Context, id string) error {
 	hrm.mu.Lock()
 	defer hrm.mu.Unlock()
 
-	hrm.removeResultUnsafeLocked(ctx, id)
+	hrm.removeResultUnsafeLocked(id)
 
 	g.Log().Infof(ctx, "HTTP执行结果已移除: id=%s", id)
 	return nil
@@ -228,11 +218,8 @@ func (hrm *HTTPResultManager) RemoveResult(ctx context.Context, id string) error
 // Cleanup 清理所有等待通道
 //
 // 关闭所有等待通道，用于程序退出或重置时调用。
-// 注意：结果由 TTL 控制，这里清理内存中的等待通道与结果。
-//
-// Args:
-//   - ctx: 上下文对象
-func (hrm *HTTPResultManager) Cleanup(ctx context.Context) {
+// 注意：结果使用 TTL 过期，这里清理内存中的等待通道与结果。
+func (hrm *HttpResultManager) Cleanup(ctx context.Context) {
 	hrm.mu.Lock()
 	defer hrm.mu.Unlock()
 
@@ -249,22 +236,15 @@ func (hrm *HTTPResultManager) Cleanup(ctx context.Context) {
 }
 
 // removeResultUnsafeLocked 删除结果及等待通道（调用方需持有写锁）
-func (hrm *HTTPResultManager) removeResultUnsafeLocked(ctx context.Context, id string) {
+func (hrm *HttpResultManager) removeResultUnsafeLocked(id string) {
 	delete(hrm.results, id)
 	if waiter, exists := hrm.waiters[id]; exists {
 		close(waiter)
 		delete(hrm.waiters, id)
 	}
-	g.Log().Infof(ctx, "HTTP执行结果已移除: id=%s", id)
 }
 
 // isExpired 判断结果是否已过期
-func (hrm *HTTPResultManager) isExpired(ctx context.Context, entry *httpResultEntry) bool {
-	if entry == nil || entry.result == nil {
-		g.Log().Infof(ctx, "HTTP执行结果为空或记录缺失，视为已过期")
-		return true
-	}
-
-	g.Log().Infof(ctx, "判断HTTP执行结果是否已过期: id=%s, expire_at=%v", entry.result.ID, entry.expireAt)
-	return time.Now().After(entry.expireAt)
+func (hrm *HttpResultManager) isExpired(entry *httpResultEntry) bool {
+	return entry == nil || time.Now().After(entry.expireAt)
 }

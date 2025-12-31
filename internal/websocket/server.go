@@ -29,7 +29,7 @@ type WebSocketServer struct {
 	// cdpResultManager 是CDP执行结果管理器，用于存储和管理Chrome DevTools Protocol命令执行的结果
 	cdpResultManager *manager.CDPResultManager
 	// httpResultManager 是HTTP执行结果管理器，用于存储和管理HTTP请求执行的结果
-	httpResultManager *manager.HTTPResultManager
+	httpResultManager *manager.HttpResultManager
 	// upgrader 是WebSocket升级器，用于将HTTP连接升级为WebSocket连接
 	upgrader websocket.Upgrader
 	// clients 是客户端连接映射表，key为node_id（节点ID），value为客户端连接对象
@@ -67,13 +67,12 @@ type Client struct {
 // tabManager: 标签页管理器实例，用于管理标签页状态
 // instructionResultManager: 指令执行结果管理器实例，用于存储指令执行结果
 // cdpResultManager: CDP执行结果管理器实例，用于存储CDP命令执行结果
-// httpResultManager: HTTP执行结果管理器实例，用于存储HTTP请求执行结果
 // 返回值: 初始化完成的WebSocket服务器实例
 func NewWebSocketServer(
 	nodeManager *manager.NodeManager,
 	instructionResultManager *manager.InstructionResultManager,
 	cdpResultManager *manager.CDPResultManager,
-	httpResultManager *manager.HTTPResultManager,
+	httpResultManager *manager.HttpResultManager,
 ) *WebSocketServer {
 	return &WebSocketServer{
 		nodeManager:              nodeManager,
@@ -369,9 +368,6 @@ func (c *Client) handleMessage(ctx context.Context, message []byte) {
 	case consts.MsgTypeCDP:
 		// 处理CDP命令执行结果消息
 		c.handleCDPMessage(ctx, message)
-	case consts.MsgTypeHttp:
-		// 处理HTTP请求执行结果消息
-		c.handleHTTPMessage(ctx, message)
 	default:
 		// 未知消息类型，记录警告
 		g.Log().Warningf(ctx, "未知消息类型: %s", msg.Type)
@@ -407,9 +403,9 @@ func (c *Client) handleLoginMessage(ctx context.Context, message []byte) {
 		response := entity.WSLoginResponse{
 			Type: consts.MsgTypeLogin,
 			Data: entity.LoginResponse{
-				Success: false,               // 登录失败
-				Message: "登录失败: 无法保存节点信息", // 失败消息
-				Error:   err.Error(),         // 错误信息
+				Success: false,                // 登录失败
+				Message: "登录失败: 无法保存节点信息",     // 失败消息
+				Error:   err.Error(),          // 错误信息
 				NodeID:  loginMsg.Data.NodeID, // 返回节点ID
 			},
 		}
@@ -534,8 +530,8 @@ func (c *Client) handleHTTPMessage(ctx context.Context, message []byte) {
 
 	g.Log().Infof(ctx, "收到HTTP请求执行结果: node_id=%s, id=%s, type=%s, success=%v", c.nodeID, httpMsg.Data.ID, httpMsg.Data.Type, httpMsg.Data.Success)
 
-	// 转换为HTTPResult结构并添加到管理器，等待HTTP请求获取结果
-	result := &entity.HTTPResult{
+	// 转换为HttpResult结构并添加到管理器，等待HTTP请求获取结果
+	result := &entity.HttpResult{
 		Type:    httpMsg.Data.Type,    // HTTP请求类型
 		ID:      httpMsg.Data.ID,      // HTTP请求ID
 		Success: httpMsg.Data.Success, // 执行是否成功

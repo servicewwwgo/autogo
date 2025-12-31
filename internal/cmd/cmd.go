@@ -12,7 +12,6 @@ import (
 	"node/internal/consts"
 	"node/internal/controller/cdp"
 	"node/internal/controller/hello"
-	"node/internal/controller/http"
 	"node/internal/controller/instruction"
 	"node/internal/controller/node"
 	"node/internal/middleware"
@@ -20,7 +19,7 @@ import (
 )
 
 // Main 是主命令对象，定义了应用程序的启动逻辑
-// 该命令会初始化所有管理器（节点管理器、标签页管理器、指令结果管理器、CDP结果管理器、HTTP结果管理器）
+// 该命令会初始化所有管理器（节点管理器、标签页管理器、指令结果管理器、CDP结果管理器）
 // 然后启动HTTP服务器和WebSocket服务器，并注册所有API路由
 var (
 	Main = gcmd.Command{
@@ -29,7 +28,7 @@ var (
 		Brief: "start http server and websocket server", // 命令简要描述：启动HTTP服务器和WebSocket服务器
 		// Func 是命令执行函数，负责初始化服务并启动服务器
 		Func: func(ctx context.Context, parser *gcmd.Parser) (err error) {
-			// 初始化所有管理器（节点管理器、标签页管理器、指令结果管理器、CDP结果管理器、HTTP结果管理器）
+			// 初始化所有管理器（节点管理器、标签页管理器、指令结果管理器、CDP结果管理器）
 			service.InitManagers()
 			g.Log().Info(ctx, "管理器初始化完成")
 
@@ -57,7 +56,6 @@ var (
 					node.NewV1(),        // 节点管理API：提供节点列表、创建、删除等操作
 					instruction.NewV1(), // 指令API：提供指令执行相关操作
 					cdp.NewV1(),         // CDP命令API：提供Chrome DevTools Protocol命令执行操作
-					http.NewV1(),        // HTTP请求API：提供HTTP请求执行操作
 				)
 			})
 

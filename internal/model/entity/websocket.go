@@ -148,12 +148,12 @@ type WSCDPResponse struct {
 }
 
 // WSHTTPMessage 是WebSocket HTTP请求消息结构
-// 用于在WebSocket连接中传输HTTP请求命令
+// 用于在WebSocket连接中传输HTTP请求
 type WSHTTPMessage struct {
 	// Type 是消息类型，通常为"http"
 	Type string `json:"type"`
-	// Data 是HTTP请求命令数据，包含HTTPCommand对象
-	Data HTTPCommand `json:"data"`
+	// Data 是HTTP请求数据，包含HttpMessage对象
+	Data HttpMessage `json:"data"`
 }
 
 // WSHTTPResponse 是WebSocket HTTP请求执行结果消息结构
@@ -161,6 +161,6 @@ type WSHTTPMessage struct {
 type WSHTTPResponse struct {
 	// Type 是消息类型，通常为"http"
 	Type string `json:"type"`
-	// Data 是HTTP请求执行结果数据，包含HTTPResult对象
-	Data HTTPResult `json:"data"`
+	// Data 是HTTP请求执行结果数据，包含HttpResult对象
+	Data HttpResult `json:"data"`
 }
