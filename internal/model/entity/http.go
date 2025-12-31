@@ -27,7 +27,7 @@ type HttpResultData struct {
 	StatusCode int               `json:"status"`
 	StatusText string            `json:"statusText"`
 	Headers    map[string]string `json:"headers,omitempty"`
-	Body       string            `json:"body,omitempty"`
+	Body       any               `json:"body,omitempty"`
 	Url        string            `json:"url,omitempty"`
 }
 

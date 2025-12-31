@@ -10,7 +10,6 @@ import (
 
 	apihttp "node/api/http"
 	v1 "node/api/http/v1"
-	"node/internal/consts"
 	logichttp "node/internal/logic/http"
 	"node/internal/model/entity"
 
@@ -50,6 +49,16 @@ func (c *ControllerV1) HTTPProxy(r *ghttp.Request) {
 		r.Response.Status = http.StatusBadRequest
 		r.Response.WriteJson(g.Map{
 			"error": "节点ID不能为空",
+		})
+		return
+	}
+
+	proxyHost := g.Cfg().MustGet(ctx, "http.proxy_host").String()
+
+	if proxyHost == "" {
+		r.Response.Status = http.StatusServiceUnavailable
+		r.Response.WriteJson(g.Map{
+			"error": "代理主机未配置，无法进行HTTP代理",
 		})
 		return
 	}
@@ -103,13 +112,14 @@ func (c *ControllerV1) HTTPProxy(r *ghttp.Request) {
 
 	// 构建 HttpMessage
 	httpMessage := entity.HttpMessage{
-		Type: consts.MsgTypeHTTP,
-		ID:   requestID,
+		Type: "http_request", // 请求类型为 http_request
+		ID:   requestID,      // 请求ID
 		Data: entity.HttpMessageData{
-			Method:  method,
-			Url:     requestPath,
-			Headers: headers,
-			Body:    body,
+			Method:  method,                  // 请求方法
+			Url:     proxyHost + requestPath, // 请求URL
+			Headers: headers,                 // 请求头
+			Body:    body,                    // 请求体
+			Timeout: 180,                     // 请求超时时间
 		},
 	}
 
