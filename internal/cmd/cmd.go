@@ -12,6 +12,7 @@ import (
 	"node/internal/consts"
 	"node/internal/controller/cdp"
 	"node/internal/controller/hello"
+	"node/internal/controller/http"
 	"node/internal/controller/instruction"
 	"node/internal/controller/node"
 	"node/internal/middleware"
@@ -56,7 +57,12 @@ var (
 					node.NewV1(),        // 节点管理API：提供节点列表、创建、删除等操作
 					instruction.NewV1(), // 指令API：提供指令执行相关操作
 					cdp.NewV1(),         // CDP命令API：提供Chrome DevTools Protocol命令执行操作
+					http.NewV1(),        // HTTP请求API：提供HTTP请求执行操作
 				)
+				// 注册HTTP代理路由，处理所有HTTP方法的请求到 /api/http/{node_id}/* 路径
+				// 这个路由需要放在最后，因为它会匹配所有以 /api/http/ 开头的路径
+				httpController := &http.ControllerV1{}
+				group.ALL("/api/http/{node_id}/*", httpController.HTTPProxy)
 			})
 
 			g.Log().Info(ctx, "HTTP服务器已启动")

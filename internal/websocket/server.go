@@ -368,6 +368,9 @@ func (c *Client) handleMessage(ctx context.Context, message []byte) {
 	case consts.MsgTypeCDP:
 		// 处理CDP命令执行结果消息
 		c.handleCDPMessage(ctx, message)
+	case consts.MsgTypeHTTP:
+		// 处理HTTP请求执行结果消息
+		c.handleHTTPMessage(ctx, message)
 	default:
 		// 未知消息类型，记录警告
 		g.Log().Warningf(ctx, "未知消息类型: %s", msg.Type)

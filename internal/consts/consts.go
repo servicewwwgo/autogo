@@ -15,6 +15,8 @@ const (
 	MsgTypeInstructions = "instructions"
 	// MsgTypeCDP 是CDP命令消息类型，用于传输Chrome DevTools Protocol命令相关信息
 	MsgTypeCDP = "cdp"
+	// MsgTypeHTTP 是HTTP请求消息类型，用于传输HTTP请求相关信息
+	MsgTypeHTTP = "http"
 )
 
 // WebSocket路径常量，定义了WebSocket服务的访问路径
@@ -33,4 +35,6 @@ const (
 	APIPathInstruction = "/api/instruction"
 	// APIPathCDP 是CDP命令API的路径，用于执行Chrome DevTools Protocol命令
 	APIPathCDP = "/api/cdp"
+	// APIPathHTTP 是HTTP请求API的路径，用于执行HTTP请求
+	APIPathHTTP = "/api/http"
 )
