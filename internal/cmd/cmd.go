@@ -11,6 +11,7 @@ import (
 
 	"node/internal/consts"
 	"node/internal/controller/cdp"
+	"node/internal/controller/hello"
 	"node/internal/controller/http"
 	"node/internal/controller/instruction"
 	"node/internal/controller/node"
@@ -44,6 +45,9 @@ var (
 
 			// 注册HTTP API路由组，所有API都使用统一的响应中间件和JWT认证中间件
 			s.Group("/", func(group *ghttp.RouterGroup) {
+				group.Bind(
+					hello.NewV1(),
+				)
 				// 添加JWT认证中间件，验证请求的token
 				group.Middleware(middleware.JwtAuth)
 				// 添加响应处理中间件，统一处理API响应格式
