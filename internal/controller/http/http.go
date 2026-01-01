@@ -155,20 +155,8 @@ func (c *ControllerV1) HTTPProxy(r *ghttp.Request) {
 	}
 
 	// 设置响应体
-	// Body 类型为 any，需要类型断言或类型检查
-	if result.Data.Body != nil {
-		// 如果 Body 是字符串，直接写入
-		if bodyStr, ok := result.Data.Body.(string); ok && bodyStr != "" {
-			r.Response.Write(bodyStr)
-		} else {
-			// 否则作为 JSON 返回
-			r.Response.WriteJson(g.Map{
-				"status":     result.Data.StatusCode,
-				"statusText": result.Data.StatusText,
-				"headers":    result.Data.Headers,
-				"body":       result.Data.Body,
-			})
-		}
+	if result.Data.Body != "" {
+		r.Response.Write(result.Data.Body)
 	} else {
 		r.Response.WriteJson(g.Map{
 			"status":     result.Data.StatusCode,
