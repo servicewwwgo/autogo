@@ -69,7 +69,7 @@ func (s *sCDP) CDP(ctx context.Context, req *v1.CDPReq) (res *v1.CDPRes, err err
 	// 从服务层获取CDP结果管理器实例
 	cdpResultManager := service.GetCDPResultManager()
 	// 设置超时时间（默认30秒）
-	timeout := 30 * time.Second
+	timeout := 180 * time.Second
 	g.Log().Infof(ctx, "开始等待CDP命令执行结果: node_id=%s, id=%s, timeout=%v", req.NodeID, req.ID, timeout)
 
 	// 等待CDP命令执行结果，如果超时则返回错误
