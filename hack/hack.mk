@@ -18,6 +18,22 @@ build-linux:
 	@echo "编译完成！输出文件: node-linux"
 	@ls -lh node-linux 2>/dev/null || echo "文件已生成: node-linux"
 
+# Build Linux (CentOS Stream 10) binary with static linking.
+.PHONY: build-centos10
+build-centos10:
+	@echo "开始编译 CentOS Stream 10 版本（静态链接）..."
+	@CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -a -installsuffix cgo -ldflags '-extldflags "-static"' -o node-centos10 main.go
+	@echo "编译完成！输出文件: node-centos10"
+	@ls -lh node-centos10 2>/dev/null || echo "文件已生成: node-centos10"
+
+# Build Linux (CentOS Stream 10) binary with dynamic linking.
+.PHONY: build-centos10-dynamic
+build-centos10-dynamic:
+	@echo "开始编译 CentOS Stream 10 版本（动态链接）..."
+	@GOOS=linux GOARCH=amd64 go build -o node-centos10-dynamic main.go
+	@echo "编译完成！输出文件: node-centos10-dynamic"
+	@ls -lh node-centos10-dynamic 2>/dev/null || echo "文件已生成: node-centos10-dynamic"
+
 # Build Windows binary.
 .PHONY: build-windows
 build-windows:
@@ -29,6 +45,13 @@ build-windows:
 .PHONY: build-all
 build-all: build-linux build-windows
 	@echo "所有平台编译完成！"
+
+# Build CentOS Stream 10 Docker image.
+.PHONY: image-centos10
+image-centos10:
+	@echo "开始构建 CentOS Stream 10 Docker 镜像..."
+	@docker build -f manifest/docker/Dockerfile.centos10 -t node-centos10:latest .
+	@echo "Docker 镜像构建完成！"
 
 # Parse api and generate controller/sdk.
 .PHONY: ctrl
