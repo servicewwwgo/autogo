@@ -67,9 +67,9 @@ func (s *sInstruction) Instruction(ctx context.Context, req *v1.InstructionReq) 
 
 	// 从服务层获取指令结果管理器实例
 	instructionResultManager := service.GetInstructionResultManager()
-
 	// 设置超时时间（默认180秒）
 	timeout := 180 * time.Second
+
 	g.Log().Infof(ctx, "开始等待指令执行结果: node_id=%s, instruction_count=%d, timeout=%v", req.NodeID, len(req.Instructions), timeout)
 
 	// 收集所有指令的ID

@@ -5,18 +5,14 @@ package manager
 import (
 	"context"
 	"fmt"
-	"sync"
 	"time"
 
 	"node/internal/model/entity"
 
 	"github.com/gogf/gf/v2/frame/g"
+	"github.com/gogf/gf/v2/os/gcache"
+	"github.com/gogf/gf/v2/os/gmutex"
 )
-
-type cdpResultEntry struct {
-	result   *entity.CDPResult
-	expireAt time.Time
-}
 
 // CDPResultManager 是CDP执行结果管理器，负责管理Chrome DevTools Protocol命令执行结果
 //
@@ -29,7 +25,7 @@ type cdpResultEntry struct {
 // 注意: waiters 保留在内存中，因为通道无法序列化
 type CDPResultManager struct {
 	// results 存储命令ID到结果及过期时间的映射
-	results map[string]*cdpResultEntry
+	results gcache.Cache
 	// waiters 是等待通道映射表
 	// key: id（命令ID）
 	// value: 等待CDP命令结果的通道，当 HTTP 服务器等待结果时创建，WebSocket 服务器添加结果时通过通道通知等待者
@@ -39,7 +35,7 @@ type CDPResultManager struct {
 	defaultTTL time.Duration
 
 	// mu 是读写锁，用于保护内存中的映射表的并发访问
-	mu sync.RWMutex
+	mu gmutex.RWMutex
 }
 
 // NewCDPResultManager 创建并返回一个新的CDP执行结果管理器实例
@@ -51,9 +47,8 @@ type CDPResultManager struct {
 //   - *CDPResultManager: 新的CDP执行结果管理器实例
 func NewCDPResultManager() *CDPResultManager {
 	return &CDPResultManager{
-		results:    make(map[string]*cdpResultEntry),
 		waiters:    make(map[string]chan *entity.CDPResult),
-		defaultTTL: 30 * time.Minute,
+		defaultTTL: 15 * time.Minute,
 	}
 }
 
@@ -69,10 +64,7 @@ func (crm *CDPResultManager) AddResult(ctx context.Context, id string, result *e
 	crm.mu.Lock()
 	defer crm.mu.Unlock()
 
-	crm.results[id] = &cdpResultEntry{
-		result:   result,
-		expireAt: time.Now().Add(crm.defaultTTL),
-	}
+	crm.results.Set(ctx, id, result, crm.defaultTTL)
 
 	g.Log().Infof(ctx, "CDP执行结果已添加: id=%s", id)
 
@@ -184,19 +176,20 @@ func (crm *CDPResultManager) GetResult(ctx context.Context, id string) (*entity.
 	crm.mu.Lock()
 	defer crm.mu.Unlock()
 
-	entry, exists := crm.results[id]
+	entry, err := crm.results.Get(ctx, id)
 
-	if !exists || entry == nil {
+	if err != nil || entry == nil {
 		return nil, false
 	}
 
-	if crm.isExpired(entry) {
-		crm.removeResultUnsafeLocked(id)
+	result, ok := entry.Val().(*entity.CDPResult)
+
+	if !ok {
 		return nil, false
 	}
 
 	g.Log().Infof(ctx, "从内存获取 CDP 执行结果成功: id=%s", id)
-	return entry.result, true
+	return result, true
 }
 
 // RemoveResult 移除指定命令ID的CDP执行结果
@@ -209,7 +202,16 @@ func (crm *CDPResultManager) RemoveResult(ctx context.Context, id string) error 
 	crm.mu.Lock()
 	defer crm.mu.Unlock()
 
-	crm.removeResultUnsafeLocked(id)
+	_, err := crm.results.Remove(ctx, id)
+
+	if waiter, exists := crm.waiters[id]; exists {
+		close(waiter)
+		delete(crm.waiters, id)
+	}
+
+	if err != nil {
+		return err
+	}
 
 	g.Log().Infof(ctx, "CDP执行结果已移除: id=%s", id)
 	return nil
@@ -230,21 +232,7 @@ func (crm *CDPResultManager) Cleanup(ctx context.Context) {
 	}
 
 	// 清空结果
-	crm.results = make(map[string]*cdpResultEntry)
+	crm.results.Clear(ctx)
 
 	g.Log().Infof(ctx, "CDP执行结果管理器已清理")
-}
-
-// removeResultUnsafeLocked 删除结果及等待通道（调用方需持有写锁）
-func (crm *CDPResultManager) removeResultUnsafeLocked(id string) {
-	delete(crm.results, id)
-	if waiter, exists := crm.waiters[id]; exists {
-		close(waiter)
-		delete(crm.waiters, id)
-	}
-}
-
-// isExpired 判断结果是否已过期
-func (crm *CDPResultManager) isExpired(entry *cdpResultEntry) bool {
-	return entry == nil || time.Now().After(entry.expireAt)
 }

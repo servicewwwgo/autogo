@@ -70,6 +70,7 @@ func (s *sCDP) CDP(ctx context.Context, req *v1.CDPReq) (res *v1.CDPRes, err err
 	cdpResultManager := service.GetCDPResultManager()
 	// 设置超时时间（默认30秒）
 	timeout := 180 * time.Second
+
 	g.Log().Infof(ctx, "开始等待CDP命令执行结果: node_id=%s, id=%s, timeout=%v", req.NodeID, req.ID, timeout)
 
 	// 等待CDP命令执行结果，如果超时则返回错误
@@ -83,6 +84,7 @@ func (s *sCDP) CDP(ctx context.Context, req *v1.CDPReq) (res *v1.CDPRes, err err
 
 	// 成功获取执行结果，返回响应
 	g.Log().Infof(ctx, "CDP命令执行完成: node_id=%s, id=%s, success=%v", req.NodeID, req.ID, result.Success)
+
 	return &v1.CDPRes{
 		CDPResult: *result,
 	}, nil

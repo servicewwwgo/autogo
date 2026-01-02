@@ -66,6 +66,7 @@ func (s *sHTTP) HTTP(ctx context.Context, req *v1.HTTPReq) (res *v1.HTTPRes, err
 	httpResultManager := service.GetHttpResultManager()
 	// 设置超时时间（默认30秒）
 	timeout := 180 * time.Second
+
 	g.Log().Infof(ctx, "开始等待HTTP请求执行结果: node_id=%s, id=%s, timeout=%v", req.NodeID, req.ID, timeout)
 
 	// 等待HTTP请求执行结果，如果超时则返回错误
@@ -79,6 +80,7 @@ func (s *sHTTP) HTTP(ctx context.Context, req *v1.HTTPReq) (res *v1.HTTPRes, err
 
 	// 成功获取执行结果，返回响应
 	g.Log().Infof(ctx, "HTTP请求执行完成: node_id=%s, id=%s, success=%v", req.NodeID, req.ID, result.Success)
+
 	return &v1.HTTPRes{
 		HttpResult: *result,
 	}, nil
