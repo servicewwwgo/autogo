@@ -5,18 +5,14 @@ package manager
 import (
 	"context"
 	"fmt"
-	"sync"
 	"time"
 
 	"node/internal/model/entity"
 
 	"github.com/gogf/gf/v2/frame/g"
+	"github.com/gogf/gf/v2/os/gcache"
+	"github.com/gogf/gf/v2/os/gmutex"
 )
-
-type httpResultEntry struct {
-	result   *entity.HttpResult
-	expireAt time.Time
-}
 
 // HttpResultManager 是HTTP执行结果管理器，负责管理HTTP请求执行结果
 //
@@ -29,7 +25,7 @@ type httpResultEntry struct {
 // 注意: waiters 保留在内存中，因为通道无法序列化
 type HttpResultManager struct {
 	// results 存储请求ID到结果及过期时间的映射
-	results map[string]*httpResultEntry
+	results *gcache.Cache
 	// waiters 是等待通道映射表
 	// key: id（请求ID）
 	// value: 等待HTTP请求结果的通道，当 HTTP 服务器等待结果时创建，WebSocket 服务器添加结果时通过通道通知等待者
@@ -39,7 +35,7 @@ type HttpResultManager struct {
 	defaultTTL time.Duration
 
 	// mu 是读写锁，用于保护内存中的映射表的并发访问
-	mu sync.RWMutex
+	mu gmutex.RWMutex
 }
 
 // NewHttpResultManager 创建并返回一个新的HTTP执行结果管理器实例
@@ -51,9 +47,9 @@ type HttpResultManager struct {
 //   - *HttpResultManager: 新的HTTP执行结果管理器实例
 func NewHttpResultManager() *HttpResultManager {
 	return &HttpResultManager{
-		results:    make(map[string]*httpResultEntry),
+		results:    gcache.New(),
 		waiters:    make(map[string]chan *entity.HttpResult),
-		defaultTTL: 30 * time.Minute,
+		defaultTTL: 15 * time.Minute,
 	}
 }
 
@@ -69,10 +65,7 @@ func (hrm *HttpResultManager) AddResult(ctx context.Context, id string, result *
 	hrm.mu.Lock()
 	defer hrm.mu.Unlock()
 
-	hrm.results[id] = &httpResultEntry{
-		result:   result,
-		expireAt: time.Now().Add(hrm.defaultTTL),
-	}
+	hrm.results.Set(ctx, id, result, hrm.defaultTTL)
 
 	g.Log().Infof(ctx, "HTTP执行结果已添加: id=%s", id)
 
@@ -184,19 +177,20 @@ func (hrm *HttpResultManager) GetResult(ctx context.Context, id string) (*entity
 	hrm.mu.Lock()
 	defer hrm.mu.Unlock()
 
-	entry, exists := hrm.results[id]
+	entry, err := hrm.results.Get(ctx, id)
 
-	if !exists || entry == nil {
+	if err != nil || entry == nil {
 		return nil, false
 	}
 
-	if hrm.isExpired(entry) {
-		hrm.removeResultUnsafeLocked(id)
+	result, ok := entry.Val().(*entity.HttpResult)
+
+	if !ok {
 		return nil, false
 	}
 
 	g.Log().Infof(ctx, "从内存获取 HTTP 执行结果成功: id=%s", id)
-	return entry.result, true
+	return result, true
 }
 
 // RemoveResult 移除指定请求ID的HTTP执行结果
@@ -209,7 +203,16 @@ func (hrm *HttpResultManager) RemoveResult(ctx context.Context, id string) error
 	hrm.mu.Lock()
 	defer hrm.mu.Unlock()
 
-	hrm.removeResultUnsafeLocked(id)
+	_, err := hrm.results.Remove(ctx, id)
+
+	if waiter, exists := hrm.waiters[id]; exists {
+		close(waiter)
+		delete(hrm.waiters, id)
+	}
+
+	if err != nil {
+		return err
+	}
 
 	g.Log().Infof(ctx, "HTTP执行结果已移除: id=%s", id)
 	return nil
@@ -230,21 +233,7 @@ func (hrm *HttpResultManager) Cleanup(ctx context.Context) {
 	}
 
 	// 清空结果
-	hrm.results = make(map[string]*httpResultEntry)
+	hrm.results.Clear(ctx)
 
 	g.Log().Infof(ctx, "HTTP执行结果管理器已清理")
-}
-
-// removeResultUnsafeLocked 删除结果及等待通道（调用方需持有写锁）
-func (hrm *HttpResultManager) removeResultUnsafeLocked(id string) {
-	delete(hrm.results, id)
-	if waiter, exists := hrm.waiters[id]; exists {
-		close(waiter)
-		delete(hrm.waiters, id)
-	}
-}
-
-// isExpired 判断结果是否已过期
-func (hrm *HttpResultManager) isExpired(entry *httpResultEntry) bool {
-	return entry == nil || time.Now().After(entry.expireAt)
 }

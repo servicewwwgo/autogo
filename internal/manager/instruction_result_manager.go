@@ -5,18 +5,14 @@ package manager
 import (
 	"context"
 	"fmt"
-	"sync"
 	"time"
 
 	"node/internal/model/entity"
 
 	"github.com/gogf/gf/v2/frame/g"
+	"github.com/gogf/gf/v2/os/gcache"
+	"github.com/gogf/gf/v2/os/gmutex"
 )
-
-type instructionResultEntry struct {
-	result   *entity.InstructionResult
-	expireAt time.Time
-}
 
 // InstructionResultManager 是指令执行结果管理器
 //
@@ -30,16 +26,11 @@ type instructionResultEntry struct {
 // 注意: waiters、resultTTL、结果均保留在内存中
 type InstructionResultManager struct {
 	// results 存储指令ID到结果及过期时间的映射
-	results map[string]*instructionResultEntry
+	results *gcache.Cache
 	// waiters 是等待通道映射表
 	// key: instructionID（指令ID）
 	// value: 等待单个指令结果的通道，当 HTTP 服务器等待结果时创建，WebSocket 服务器添加结果时通过通道通知等待者
 	waiters map[string]chan *entity.InstructionResult
-
-	// resultTTL 是结果过期时间配置映射表
-	// key: instructionID（指令ID）
-	// value: 过期时间（TTL），如果未设置则使用 defaultTTL
-	resultTTL map[string]time.Duration
 
 	// defaultTTL 是默认的结果保存时间
 	// 当未为 instructionID 设置 TTL 时，使用此默认值
@@ -47,7 +38,7 @@ type InstructionResultManager struct {
 
 	// mu 是读写锁，用于保护内存中的映射表的并发访问
 	// 读操作使用 RLock，写操作使用 Lock
-	mu sync.RWMutex
+	mu gmutex.RWMutex
 }
 
 // NewInstructionResultManager 创建并返回一个新的指令执行结果管理器实例
@@ -59,10 +50,9 @@ type InstructionResultManager struct {
 //   - *InstructionResultManager: 新的指令执行结果管理器实例
 func NewInstructionResultManager() *InstructionResultManager {
 	return &InstructionResultManager{
-		results:    make(map[string]*instructionResultEntry),
+		results:    gcache.New(),
 		waiters:    make(map[string]chan *entity.InstructionResult),
-		resultTTL:  make(map[string]time.Duration),
-		defaultTTL: 30 * time.Minute,
+		defaultTTL: 15 * time.Minute,
 	}
 }
 
@@ -95,20 +85,10 @@ func (irm *InstructionResultManager) AddResult(ctx context.Context, result *enti
 			continue
 		}
 
-		// 获取该 instructionID 的 TTL 配置，如果未配置则使用默认 TTL
-		ttl, ttlExists := irm.resultTTL[instructionID]
-
-		if !ttlExists {
-			ttl = irm.defaultTTL
-		}
-
 		// 复制 singleResult 以便安全地传递指针
 		resultCopy := singleResult
 
-		irm.results[instructionID] = &instructionResultEntry{
-			result:   &resultCopy,
-			expireAt: time.Now().Add(ttl),
-		}
+		irm.results.Set(ctx, instructionID, &resultCopy, irm.defaultTTL)
 
 		// 如果有等待者，通知等待者
 		if waiter, exists := irm.waiters[instructionID]; exists {
@@ -192,18 +172,20 @@ func (irm *InstructionResultManager) GetResult(ctx context.Context, instructionI
 	irm.mu.Lock()
 	defer irm.mu.Unlock()
 
-	entry, exists := irm.results[instructionID]
-	if !exists || entry == nil {
+	entry, err := irm.results.Get(ctx, instructionID)
+
+	if err != nil || entry == nil {
 		return nil, false
 	}
 
-	if irm.isExpired(ctx, entry) {
-		irm.removeResultUnsafeLocked(ctx, instructionID)
+	result, ok := entry.Val().(*entity.InstructionResult)
+
+	if !ok {
 		return nil, false
 	}
 
 	g.Log().Infof(ctx, "从内存获取指令执行结果成功: instruction_id=%s", instructionID)
-	return entry.result, true
+	return result, true
 }
 
 // RemoveResult 移除指定指令ID的指令执行结果
@@ -217,44 +199,19 @@ func (irm *InstructionResultManager) RemoveResult(ctx context.Context, instructi
 	irm.mu.Lock()
 	defer irm.mu.Unlock()
 
-	irm.removeResultUnsafeLocked(ctx, instructionID)
-	g.Log().Infof(ctx, "指令执行结果已移除: instruction_id=%s", instructionID)
-}
+	_, err := irm.results.Remove(ctx, instructionID)
 
-// SetResultTTL 为指定的 instructionID 设置指令执行结果的保存时间（TTL）
-//
-// 如果结果保存时间超过 TTL，将自动被清理。
-//
-// Args:
-//   - instructionID: 指令ID
-//   - ttl: 结果保存时间，超过此时间的结果将被自动删除
-func (irm *InstructionResultManager) SetResultTTL(ctx context.Context, instructionID string, ttl time.Duration) {
-	irm.mu.Lock()
-	defer irm.mu.Unlock()
-
-	irm.resultTTL[instructionID] = ttl
-	g.Log().Infof(ctx, "已设置指令执行结果TTL: instruction_id=%s, ttl=%v", instructionID, ttl)
-}
-
-// GetResultTTL 获取指定的 instructionID 的指令执行结果保存时间（TTL）
-//
-// 如果未设置，返回默认 TTL。
-//
-// Args:
-//   - instructionID: 指令ID
-//
-// Returns:
-//   - time.Duration: 结果保存时间
-func (irm *InstructionResultManager) GetResultTTL(ctx context.Context, instructionID string) time.Duration {
-	irm.mu.RLock()
-	defer irm.mu.RUnlock()
-
-	if ttl, exists := irm.resultTTL[instructionID]; exists {
-		return ttl
+	if waiter, exists := irm.waiters[instructionID]; exists {
+		close(waiter)
+		delete(irm.waiters, instructionID)
 	}
 
-	g.Log().Infof(ctx, "未设置指令执行结果TTL: instruction_id=%s, 使用默认TTL: %v", instructionID, irm.defaultTTL)
-	return irm.defaultTTL
+	if err != nil {
+		g.Log().Errorf(ctx, "移除指令执行结果失败: instruction_id=%s, error=%v", instructionID, err)
+		return
+	}
+
+	g.Log().Infof(ctx, "指令执行结果已移除: instruction_id=%s", instructionID)
 }
 
 // Cleanup 清理所有结果和等待通道
@@ -273,23 +230,7 @@ func (irm *InstructionResultManager) Cleanup(ctx context.Context) {
 	}
 
 	// 清空结果
-	irm.results = make(map[string]*instructionResultEntry)
+	irm.results.Clear(ctx)
 
 	g.Log().Infof(ctx, "指令执行结果管理器已清理")
-}
-
-// removeResultUnsafeLocked 删除结果及等待通道（调用方需持有写锁）
-func (irm *InstructionResultManager) removeResultUnsafeLocked(ctx context.Context, instructionID string) {
-	delete(irm.results, instructionID)
-	if waiter, exists := irm.waiters[instructionID]; exists {
-		close(waiter)
-		delete(irm.waiters, instructionID)
-	}
-	g.Log().Infof(ctx, "指令执行结果已移除: instruction_id=%s", instructionID)
-}
-
-// isExpired 判断结果是否已过期
-func (irm *InstructionResultManager) isExpired(ctx context.Context, entry *instructionResultEntry) bool {
-	g.Log().Infof(ctx, "判断指令执行结果是否已过期: instruction_id=%s, expire_at=%v", entry.result.InstructionID, entry.expireAt)
-	return entry == nil || time.Now().After(entry.expireAt)
 }

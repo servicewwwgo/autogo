@@ -25,7 +25,7 @@ import (
 // 注意: waiters 保留在内存中，因为通道无法序列化
 type CDPResultManager struct {
 	// results 存储命令ID到结果及过期时间的映射
-	results gcache.Cache
+	results *gcache.Cache
 	// waiters 是等待通道映射表
 	// key: id（命令ID）
 	// value: 等待CDP命令结果的通道，当 HTTP 服务器等待结果时创建，WebSocket 服务器添加结果时通过通道通知等待者
@@ -47,6 +47,7 @@ type CDPResultManager struct {
 //   - *CDPResultManager: 新的CDP执行结果管理器实例
 func NewCDPResultManager() *CDPResultManager {
 	return &CDPResultManager{
+		results:    gcache.New(),
 		waiters:    make(map[string]chan *entity.CDPResult),
 		defaultTTL: 15 * time.Minute,
 	}

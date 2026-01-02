@@ -14,8 +14,8 @@ logger:
   # all: 显示所有日志（调试时使用）
   # dev: 开发环境日志
   # prod: 生产环境日志（只显示错误和警告）
-  level: "prod"
-  stdout: false
+  level: "all"
+  stdout: true
   # 日志文件配置
   path: "logs"
   file: "{Y-m-d}.log"

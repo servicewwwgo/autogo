@@ -4,25 +4,21 @@ package manager
 
 import (
 	"context"
-	"fmt"
 	"sort"
-	"sync"
 	"time"
 
 	"node/internal/model/entity"
 
+	"github.com/gogf/gf/v2/container/gmap"
 	"github.com/gogf/gf/v2/frame/g"
+	"github.com/gogf/gf/v2/os/gcache"
+	"github.com/gogf/gf/v2/os/gmutex"
 )
 
 const (
-	// nodeDefaultTTL 是节点的默认过期时间（10分钟）
-	nodeDefaultTTL = 10 * time.Minute
+	// nodeDefaultTTL 是节点的默认过期时间（30分钟）
+	nodeDefaultTTL = 30 * time.Minute
 )
-
-type nodeEntry struct {
-	node     *entity.Node
-	expireAt time.Time
-}
 
 // NodeManager 是节点管理器，负责管理所有浏览器节点的状态信息
 //
@@ -35,12 +31,12 @@ type nodeEntry struct {
 // 注意: 内存映射需要使用读写锁保护
 type NodeManager struct {
 	// nodes 存储节点ID到节点信息及过期时间的映射
-	nodes map[string]*nodeEntry
+	nodes *gcache.Cache
 	// nameToID 是节点名称到节点ID的映射
 	// key: 节点名称，value: 节点ID
-	nameToID map[string]string
+	nameToID *gmap.Map
 	// rwmu 是读写锁，用于保护 nameToID 的并发访问
-	rwmu sync.RWMutex
+	rwmu gmutex.RWMutex
 }
 
 // NewNodeManager 创建并返回一个新的节点管理器实例
@@ -48,8 +44,8 @@ type NodeManager struct {
 // 返回的实例可以立即使用，节点数据存储在内存中并由 TTL 控制有效期。
 func NewNodeManager(ctx context.Context) *NodeManager {
 	nm := &NodeManager{
-		nodes:    make(map[string]*nodeEntry),
-		nameToID: make(map[string]string),
+		nodes:    gcache.New(),
+		nameToID: gmap.New(),
 	}
 
 	// 内存模式无需从外部存储恢复，保持空映射即可
@@ -72,19 +68,9 @@ func (nm *NodeManager) AddNode(ctx context.Context, nodeID string, node *entity.
 	nm.rwmu.Lock()
 	defer nm.rwmu.Unlock()
 
-	var oldNodeName string
+	nm.nodes.Set(ctx, nodeID, node, nodeDefaultTTL)
 
-	if entry, exists := nm.nodes[nodeID]; exists && entry != nil && !nm.isExpired(entry) {
-		oldNodeName = entry.node.NodeName
-	}
-
-	nm.nodes[nodeID] = &nodeEntry{
-		node:     node,
-		expireAt: time.Now().Add(nodeDefaultTTL),
-	}
-
-	// 更新内存映射
-	nm.updateNameToIDMappingLocked(oldNodeName, node)
+	nm.nameToID.Set(node.NodeName, nodeID)
 
 	g.Log().Infof(ctx, "节点已添加/更新: node_id=%s, node_name=%s", nodeID, node.NodeName)
 	return nil
@@ -100,8 +86,15 @@ func (nm *NodeManager) RemoveNode(ctx context.Context, nodeID string) error {
 	nm.rwmu.Lock()
 	defer nm.rwmu.Unlock()
 
-	delete(nm.nodes, nodeID)
-	nm.removeNodeIDFromMappingByIDLocked(nodeID)
+	nodeEntity, err := nm.nodes.Remove(ctx, nodeID)
+
+	if err != nil || nodeEntity == nil {
+		return err
+	}
+
+	if result, ok := nodeEntity.Val().(*entity.Node); ok {
+		nm.nameToID.Remove(result.NodeName)
+	}
 
 	g.Log().Infof(ctx, "节点已移除: node_id=%s", nodeID)
 	return nil
@@ -121,19 +114,19 @@ func (nm *NodeManager) GetNode(ctx context.Context, nodeID string) (*entity.Node
 	nm.rwmu.Lock()
 	defer nm.rwmu.Unlock()
 
-	entry, exists := nm.nodes[nodeID]
+	nodeEntity, err := nm.nodes.Get(ctx, nodeID)
 
-	if !exists || entry == nil {
+	if err != nil || nodeEntity == nil {
 		return nil, false
 	}
 
-	if nm.isExpired(entry) {
-		nm.removeNodeUnsafeLocked(nodeID)
-		return nil, false
+	if node, ok := nodeEntity.Val().(*entity.Node); ok {
+		g.Log().Infof(ctx, "从内存获取节点信息成功: node_id=%s", nodeID)
+		return node, true
 	}
 
-	g.Log().Infof(ctx, "从内存获取节点信息成功: node_id=%s", nodeID)
-	return entry.node, true
+	g.Log().Infof(ctx, "从内存获取节点信息失败: node_id=%s", nodeID)
+	return nil, false
 }
 
 // GetNodeByName 根据节点名称获取节点信息
@@ -150,17 +143,19 @@ func (nm *NodeManager) GetNode(ctx context.Context, nodeID string) (*entity.Node
 func (nm *NodeManager) GetNodeByName(ctx context.Context, nodeName string) (*entity.Node, bool) {
 	// 从内存映射中获取节点ID列表
 	nm.rwmu.RLock()
-	nodeID, exists := nm.nameToID[nodeName]
+	idEntity := nm.nameToID.Get(nodeName)
 	nm.rwmu.RUnlock()
 
-	// 如果节点ID不存在，则返回false
-	if !exists || nodeID == "" {
+	// 将 idEntity 类型转换成 string
+	id, ok := idEntity.(string)
+
+	if !ok {
+		g.Log().Warningf(ctx, "从内存获取节点信息失败: node_name=%s", nodeName)
 		return nil, false
 	}
 
-	g.Log().Infof(ctx, "从内存获取节点信息: node_name=%s", nodeName)
-	// 从内存获取节点信息
-	return nm.GetNode(ctx, nodeID)
+	g.Log().Infof(ctx, "从内存获取节点信息: node_name=%s, node_id=%s", nodeName, id)
+	return nm.GetNode(ctx, id)
 }
 
 // getAllNodeIDs 从内存获取所有有效的节点ID（内部方法）
@@ -173,15 +168,16 @@ func (nm *NodeManager) getAllNodeIDs(ctx context.Context) []string {
 	nm.rwmu.Lock()
 	defer nm.rwmu.Unlock()
 
-	now := time.Now()
-	nodeIDs := make([]string, 0, len(nm.nodes))
+	keys, err := nm.nodes.Keys(ctx)
+	if err != nil || keys == nil {
+		return nil
+	}
 
-	for id, entry := range nm.nodes {
-		if entry == nil || now.After(entry.expireAt) {
-			nm.removeNodeUnsafeLocked(id)
-			continue
+	nodeIDs := make([]string, 0, len(keys))
+	for _, key := range keys {
+		if nodeID, ok := key.(string); ok {
+			nodeIDs = append(nodeIDs, nodeID)
 		}
-		nodeIDs = append(nodeIDs, id)
 	}
 
 	return nodeIDs
@@ -198,15 +194,18 @@ func (nm *NodeManager) GetAllNodes(ctx context.Context) []*entity.Node {
 	nm.rwmu.Lock()
 	defer nm.rwmu.Unlock()
 
-	now := time.Now()
-	nodes := make([]*entity.Node, 0, len(nm.nodes))
+	values, err := nm.nodes.Values(ctx)
 
-	for id, entry := range nm.nodes {
-		if entry == nil || now.After(entry.expireAt) {
-			nm.removeNodeUnsafeLocked(id)
-			continue
+	if err != nil || values == nil {
+		return nil
+	}
+
+	var nodes []*entity.Node = make([]*entity.Node, 0, len(values))
+
+	for _, value := range values {
+		if node, ok := value.(*entity.Node); ok {
+			nodes = append(nodes, node)
 		}
-		nodes = append(nodes, entry.node)
 	}
 
 	g.Log().Infof(ctx, "从内存获取所有节点信息成功: total=%d", len(nodes))
@@ -289,51 +288,12 @@ func (nm *NodeManager) UpdateNodeTTL(ctx context.Context, nodeID string) error {
 	nm.rwmu.Lock()
 	defer nm.rwmu.Unlock()
 
-	entry, exists := nm.nodes[nodeID]
-	if !exists || entry == nil || nm.isExpired(entry) {
-		if exists {
-			nm.removeNodeUnsafeLocked(nodeID)
-		}
-		return fmt.Errorf("节点不存在: %s", nodeID)
+	if _, err := nm.nodes.Get(ctx, nodeID); err != nil {
+		return err
 	}
 
-	entry.expireAt = time.Now().Add(nodeDefaultTTL)
-	nm.nodes[nodeID] = entry
+	nm.nodes.UpdateExpire(ctx, nodeID, nodeDefaultTTL)
 
 	g.Log().Infof(ctx, "节点TTL已更新: node_id=%s", nodeID)
 	return nil
-}
-
-// updateNameToIDMappingLocked 更新节点名称到节点ID的映射（调用方需持有写锁）
-func (nm *NodeManager) updateNameToIDMappingLocked(oldNodeName string, node *entity.Node) {
-	if oldNodeName != "" && oldNodeName != node.NodeName {
-		delete(nm.nameToID, oldNodeName)
-	}
-
-	nm.nameToID[node.NodeName] = node.NodeID
-}
-
-// removeNodeIDFromMappingByIDLocked 从内存映射中移除节点ID（调用方需持有写锁）
-func (nm *NodeManager) removeNodeIDFromMappingByIDLocked(nodeID string) {
-	for name, id := range nm.nameToID {
-		if id == nodeID {
-			delete(nm.nameToID, name)
-		}
-	}
-}
-
-// removeNodeUnsafeLocked 移除节点及其名称映射（调用方需持有写锁）
-func (nm *NodeManager) removeNodeUnsafeLocked(nodeID string) {
-	delete(nm.nodes, nodeID)
-	nm.removeNodeIDFromMappingByIDLocked(nodeID)
-}
-
-// isExpired 判断节点是否已过期
-func (nm *NodeManager) isExpired(entry *nodeEntry) bool {
-	return entry == nil || time.Now().After(entry.expireAt)
-}
-
-// restoreNameToIDMapping 在内存模式下无需恢复，保留空实现保持接口一致
-func (nm *NodeManager) restoreNameToIDMapping(ctx context.Context) {
-	g.Log().Info(ctx, "内存模式下无需从外部恢复节点映射")
 }
