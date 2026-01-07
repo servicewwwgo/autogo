@@ -64,8 +64,8 @@ func (s *sHTTP) HTTP(ctx context.Context, req *v1.HTTPReq) (res *v1.HTTPRes, err
 
 	// 从服务层获取HTTP结果管理器实例
 	httpResultManager := service.GetHttpResultManager()
-	// 设置超时时间（默认30秒）
-	timeout := 180 * time.Second
+	// 设置超时时间（默认5分钟）
+	timeout := 300 * time.Second
 
 	g.Log().Infof(ctx, "开始等待HTTP请求执行结果: node_id=%s, id=%s, timeout=%v", req.NodeID, req.ID, timeout)
 

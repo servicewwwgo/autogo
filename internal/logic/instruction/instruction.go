@@ -227,8 +227,8 @@ func (s *sInstruction) GetResult(ctx context.Context, req *v1.GetResultReq) (*v1
 	// 从服务层获取指令结果管理器实例
 	instructionResultManager := service.GetInstructionResultManager()
 
-	// 设置超时时间（默认180秒）
-	defaultTimeout := 180 * time.Second
+	// 设置超时时间（默认5分钟）
+	defaultTimeout := 300 * time.Second
 
 	// 等待指令执行结果（WaitResult 内部会先检查结果是否存在，存在则直接返回，不存在则等待）
 	result, err := instructionResultManager.WaitResult(ctx, req.InstructionID, defaultTimeout)
