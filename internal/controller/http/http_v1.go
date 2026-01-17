@@ -73,6 +73,10 @@ func (c *ControllerV1) HTTPProxy(r *ghttp.Request) {
 		if strings.ToLower(key) == "authorization" {
 			continue // 跳过 Authorization 头
 		}
+		if strings.ToLower(key) == "proxy-host" {
+			proxyHost = values[0] // 使用代理主机头中的值替换默认代理主机
+			continue
+		}
 		if len(values) > 0 {
 			headers[key] = values[0] // 只取第一个值
 		}
