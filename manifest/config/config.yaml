@@ -22,22 +22,6 @@ logger:
   # 日志格式
   format: "{datetime} {level} {content}"
 
-# https://goframe.org/docs/core/gredis-config
-redis:
-  default:
-    address: "127.0.0.1:6379"
-    pass: "difyai123456"
-    db: 0
-    # 连接池配置，提高连接稳定性
-    minIdle: 5
-    maxIdle: 10
-    maxActive: 20
-    idleTimeout: 10
-    maxConnLifetime: 1800
-    dialTimeout: 5
-    readTimeout: 30 # 增加读取超时，Lua脚本可能需要更长时间
-    writeTimeout: 30 # 增加写入超时
-
 # JWT认证配置
 jwt:
   # JWT会话token，用于HTTP请求认证
@@ -46,5 +30,4 @@ jwt:
   token: "node_token_qwer2wsx"
 
 http:
-  # proxy_host: "http://127.0.0.1:54345" # 本地代理
-  proxy_host: "http://192.168.80.146:54345" # 内网代理
+  proxy_host: "http://127.0.0.1:54345" # 本地代理
