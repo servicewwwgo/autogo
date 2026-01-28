@@ -111,8 +111,8 @@ func (nm *NodeManager) RemoveNode(ctx context.Context, nodeID string) error {
 //   - *entity.Node: 节点实体对象（如果存在）
 //   - bool: 是否存在标志（true 表示存在，false 表示不存在）
 func (nm *NodeManager) GetNode(ctx context.Context, nodeID string) (*entity.Node, bool) {
-	nm.rwmu.Lock()
-	defer nm.rwmu.Unlock()
+	nm.rwmu.RLock()
+	defer nm.rwmu.RUnlock()
 
 	nodeEntity, err := nm.nodes.Get(ctx, nodeID)
 

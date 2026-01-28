@@ -98,8 +98,11 @@ func (irm *InstructionResultManager) AddResult(ctx context.Context, result *enti
 				// 通知后删除等待通道，因为每个结果只通知一次
 				delete(irm.waiters, instructionID)
 			default:
-				// 通道已满，记录警告（这种情况理论上不应该发生，因为通道容量为1）
-				g.Log().Warningf(ctx, "等待通道已满，无法通知等待者: instruction_id=%s", instructionID)
+				// 通道已满，说明等待者可能已经超时或通道已关闭
+				// 结果已保存到缓存，等待者可以通过 GetResult 获取
+				// 删除等待通道，避免泄漏
+				g.Log().Warningf(ctx, "等待通道已满，无法通知等待者: instruction_id=%s，结果已保存到缓存", instructionID)
+				delete(irm.waiters, instructionID)
 			}
 		}
 	}
@@ -130,12 +133,13 @@ func (irm *InstructionResultManager) WaitResult(ctx context.Context, instruction
 	}
 
 	// 创建等待通道（等待单个结果）
+	// 每个等待者都创建自己的通道，避免使用可能已关闭的旧通道
+	waiter := make(chan *entity.InstructionResult, 1)
+	
 	irm.mu.Lock()
-	waiter, exists := irm.waiters[instructionID]
-	if !exists {
-		waiter = make(chan *entity.InstructionResult, 1)
-		irm.waiters[instructionID] = waiter
-	}
+	// 如果已有通道，说明之前的等待者可能已经超时，但我们仍然创建新通道
+	// 这样可以避免使用可能已关闭的旧通道
+	irm.waiters[instructionID] = waiter
 	irm.mu.Unlock()
 
 	// 设置超时上下文
@@ -144,14 +148,35 @@ func (irm *InstructionResultManager) WaitResult(ctx context.Context, instruction
 
 	// 等待单个结果或超时
 	select {
-	case singleResult := <-waiter:
+	case singleResult, ok := <-waiter:
+		// 检查通道是否已关闭
+		if !ok {
+			// 通道已关闭，可能是被 RemoveResult 关闭了
+			// 再次检查结果是否存在（可能在通道关闭后结果才到达）
+			if result, exists := irm.GetResult(ctx, instructionID); exists {
+				irm.RemoveResult(ctx, instructionID)
+				g.Log().Infof(ctx, "通道关闭后从缓存获取到指令执行结果: instruction_id=%s", instructionID)
+				return result, nil
+			}
+			g.Log().Warningf(ctx, "等待通道已关闭: instruction_id=%s", instructionID)
+			return nil, fmt.Errorf("等待通道已关闭: instruction_id=%s", instructionID)
+		}
+		if singleResult == nil {
+			// 收到 nil，记录警告
+			g.Log().Warningf(ctx, "收到nil结果: instruction_id=%s", instructionID)
+			return nil, fmt.Errorf("收到nil结果: instruction_id=%s", instructionID)
+		}
 		// 收到单个结果，直接返回
 		g.Log().Infof(ctx, "收到指令执行结果: instruction_id=%s", instructionID)
 		return singleResult, nil
 	case <-timeoutCtx.Done():
-		// 超时，清理等待通道并返回错误
+		// 超时，清理等待通道（只有当通道是我们创建的时才删除）
 		irm.mu.Lock()
-		delete(irm.waiters, instructionID)
+		// 检查通道是否还是我们创建的通道（可能已被 AddResult 删除）
+		if currentWaiter, exists := irm.waiters[instructionID]; exists && currentWaiter == waiter {
+			delete(irm.waiters, instructionID)
+		}
+		close(waiter) // 关闭通道，避免goroutine泄漏
 		irm.mu.Unlock()
 		g.Log().Warningf(ctx, "等待指令执行结果超时: instruction_id=%s, timeout=%v", instructionID, timeout)
 		return nil, fmt.Errorf("等待指令执行结果超时: instruction_id=%s, timeout=%v", instructionID, timeout)
@@ -169,8 +194,8 @@ func (irm *InstructionResultManager) WaitResult(ctx context.Context, instruction
 //   - *entity.InstructionResult: 单个指令执行结果（如果存在）
 //   - bool: 是否存在标志（true 表示存在，false 表示不存在）
 func (irm *InstructionResultManager) GetResult(ctx context.Context, instructionID string) (*entity.InstructionResult, bool) {
-	irm.mu.Lock()
-	defer irm.mu.Unlock()
+	irm.mu.RLock()
+	defer irm.mu.RUnlock()
 
 	entry, err := irm.results.Get(ctx, instructionID)
 

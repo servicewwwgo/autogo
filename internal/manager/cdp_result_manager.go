@@ -113,25 +113,14 @@ func (crm *CDPResultManager) WaitResult(ctx context.Context, id string, timeout 
 	crm.mu.Lock()
 	waiter, exists := crm.waiters[id]
 
-	if exists {
-		// 如果通道已存在，可能是之前的等待者超时了但通道还在
-		// 为了安全起见，检查通道是否有数据，如果有则重新创建
-		select {
-		case result := <-waiter:
-			// 通道中有数据，说明之前的等待者已经超时，但结果刚到达
-			// 重新创建通道，并将结果放回去（让当前等待者获取）
-			waiter = make(chan *entity.CDPResult, 1)
-			crm.waiters[id] = waiter
-			// 将结果放回通道，让当前等待者获取
-			waiter <- result
-		default:
-			// 通道正常且为空，可以继续使用
-		}
-	} else {
+	if !exists {
 		// 创建新的等待通道
 		waiter = make(chan *entity.CDPResult, 1)
 		crm.waiters[id] = waiter
 	}
+	// 如果通道已存在，说明之前的等待者可能已经超时，但通道还在
+	// 我们直接使用现有通道，这样可以避免多个等待者竞争
+	// 注意：如果有多个等待者，只有第一个能收到结果，这是预期的行为
 
 	crm.mu.Unlock()
 
@@ -174,8 +163,8 @@ func (crm *CDPResultManager) WaitResult(ctx context.Context, id string, timeout 
 //   - *entity.CDPResult: CDP执行结果（如果存在）
 //   - bool: 是否存在标志（true 表示存在，false 表示不存在）
 func (crm *CDPResultManager) GetResult(ctx context.Context, id string) (*entity.CDPResult, bool) {
-	crm.mu.Lock()
-	defer crm.mu.Unlock()
+	crm.mu.RLock()
+	defer crm.mu.RUnlock()
 
 	entry, err := crm.results.Get(ctx, id)
 
