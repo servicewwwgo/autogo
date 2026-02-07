@@ -5,8 +5,8 @@ package cdp
 import (
 	"context"
 
-	v1 "node/api/cdp/v1"
-	logic "node/internal/logic/cdp"
+	v1 "autogo/api/cdp/v1"
+	logic "autogo/internal/logic/cdp"
 
 	"github.com/gogf/gf/v2/frame/g"
 )

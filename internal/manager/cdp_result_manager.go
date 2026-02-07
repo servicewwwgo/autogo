@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"time"
 
-	"node/internal/model/entity"
+	"autogo/internal/model/entity"
 
 	"github.com/gogf/gf/v2/frame/g"
 	"github.com/gogf/gf/v2/os/gcache"

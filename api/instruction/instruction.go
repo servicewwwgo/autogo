@@ -3,8 +3,8 @@
 package instruction
 
 import (
+	v1 "autogo/api/instruction/v1"
 	"context"
-	v1 "node/api/instruction/v1"
 )
 
 // IInstructionV1 是指令管理接口，定义了指令执行相关的所有API方法

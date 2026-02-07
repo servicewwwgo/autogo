@@ -9,14 +9,14 @@ import (
 	"github.com/gogf/gf/v2/net/ghttp"
 	"github.com/gogf/gf/v2/os/gcmd"
 
-	"node/internal/consts"
-	"node/internal/controller/cdp"
-	"node/internal/controller/hello"
-	"node/internal/controller/http"
-	"node/internal/controller/instruction"
-	"node/internal/controller/node"
-	"node/internal/middleware"
-	"node/internal/service"
+	"autogo/internal/consts"
+	"autogo/internal/controller/cdp"
+	"autogo/internal/controller/hello"
+	"autogo/internal/controller/http"
+	"autogo/internal/controller/instruction"
+	"autogo/internal/controller/node"
+	"autogo/internal/middleware"
+	"autogo/internal/service"
 )
 
 // Main 是主命令对象，定义了应用程序的启动逻辑

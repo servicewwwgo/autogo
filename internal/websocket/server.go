@@ -14,9 +14,9 @@ import (
 	"github.com/gogf/gf/v2/net/ghttp"
 	"github.com/gorilla/websocket"
 
-	"node/internal/consts"
-	"node/internal/manager"
-	"node/internal/model/entity"
+	"autogo/internal/consts"
+	"autogo/internal/manager"
+	"autogo/internal/model/entity"
 )
 
 // WebSocketServer 是WebSocket服务器结构体

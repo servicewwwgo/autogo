@@ -7,7 +7,7 @@ import (
 	"sort"
 	"time"
 
-	"node/internal/model/entity"
+	"autogo/internal/model/entity"
 
 	"github.com/gogf/gf/v2/container/gmap"
 	"github.com/gogf/gf/v2/frame/g"

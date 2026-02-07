@@ -3,7 +3,7 @@
 package cdp
 
 import (
-	"node/api/cdp"
+	"autogo/api/cdp"
 )
 
 // ControllerV1 是CDP命令控制器V1版本，实现了CDP命令执行相关的API接口

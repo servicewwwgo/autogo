@@ -1,9 +1,9 @@
 package instruction
 
 import (
+	v1 "autogo/api/instruction/v1"
+	logic "autogo/internal/logic/instruction"
 	"context"
-	v1 "node/api/instruction/v1"
-	logic "node/internal/logic/instruction"
 
 	"github.com/gogf/gf/v2/frame/g"
 )

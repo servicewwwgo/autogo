@@ -3,8 +3,8 @@
 package http
 
 import (
+	v1 "autogo/api/http/v1"
 	"context"
-	v1 "node/api/http/v1"
 )
 
 // IHTTPV1 是HTTP请求接口，定义了HTTP请求执行相关的所有API方法

@@ -6,8 +6,8 @@ import (
 	"context"
 	"fmt"
 
-	v1 "node/api/node/v1"
-	"node/internal/service"
+	v1 "autogo/api/node/v1"
+	"autogo/internal/service"
 
 	"github.com/gogf/gf/v2/frame/g"
 )

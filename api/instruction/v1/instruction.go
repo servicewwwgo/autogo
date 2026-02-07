@@ -3,7 +3,7 @@
 package v1
 
 import (
-	"node/internal/model/entity"
+	"autogo/internal/model/entity"
 
 	"github.com/gogf/gf/v2/frame/g"
 )

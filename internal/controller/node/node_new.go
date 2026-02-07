@@ -1,6 +1,6 @@
 package node
 
-import "node/api/node"
+import "autogo/api/node"
 
 // ControllerV1 是节点控制器V1版本，实现了节点管理相关的API接口
 // 该控制器负责处理节点相关的HTTP请求，将请求转发给逻辑层处理

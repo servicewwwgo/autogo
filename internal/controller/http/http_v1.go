@@ -1,12 +1,12 @@
 package http
 
 import (
+	v1 "autogo/api/http/v1"
+	logichttp "autogo/internal/logic/http"
+	"autogo/internal/model/entity"
 	"context"
 	"io"
 	"net/http"
-	v1 "node/api/http/v1"
-	logichttp "node/internal/logic/http"
-	"node/internal/model/entity"
 	"strings"
 
 	"github.com/gogf/gf/v2/frame/g"

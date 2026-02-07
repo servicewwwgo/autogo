@@ -1,9 +1,9 @@
 package node
 
 import (
+	v1 "autogo/api/node/v1"
+	logic "autogo/internal/logic/node"
 	"context"
-	v1 "node/api/node/v1"
-	logic "node/internal/logic/node"
 
 	"github.com/gogf/gf/v2/frame/g"
 )

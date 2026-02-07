@@ -3,11 +3,11 @@
 package main
 
 import (
-	_ "node/internal/packed"
+	_ "autogo/internal/packed"
 
 	"github.com/gogf/gf/v2/os/gctx"
 
-	"node/internal/cmd"
+	"autogo/internal/cmd"
 )
 
 // main 是程序的入口函数

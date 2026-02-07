@@ -7,7 +7,7 @@ package hello
 import (
 	"context"
 
-	v1 "node/api/hello/v1"
+	v1 "autogo/api/hello/v1"
 )
 
 type IHelloV1 interface {

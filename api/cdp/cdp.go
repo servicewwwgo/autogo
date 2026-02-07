@@ -3,8 +3,8 @@
 package cdp
 
 import (
+	v1 "autogo/api/cdp/v1"
 	"context"
-	"node/api/cdp/v1"
 )
 
 // ICDPV1 是CDP命令接口，定义了CDP命令执行相关的所有API方法
@@ -17,4 +17,3 @@ type ICDPV1 interface {
 	// 返回值: res是CDP命令执行结果响应，包含命令执行结果；err是错误信息（如果有）
 	CDP(ctx context.Context, req *v1.CDPReq) (res *v1.CDPRes, err error)
 }
-

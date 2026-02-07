@@ -1,6 +1,6 @@
 package instruction
 
-import "node/api/instruction"
+import "autogo/api/instruction"
 
 // ControllerV1 是指令控制器V1版本，实现了指令执行相关的API接口
 // 该控制器负责处理指令执行的HTTP请求，将请求转发给逻辑层处理

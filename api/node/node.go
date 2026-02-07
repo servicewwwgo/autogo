@@ -3,8 +3,8 @@
 package node
 
 import (
+	v1 "autogo/api/node/v1"
 	"context"
-	v1 "node/api/node/v1"
 )
 
 // INodeV1 是节点管理接口，定义了节点相关的所有API方法

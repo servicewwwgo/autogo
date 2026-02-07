@@ -3,7 +3,7 @@
 package v1
 
 import (
-	"node/internal/model/entity"
+	"autogo/internal/model/entity"
 
 	"github.com/gogf/gf/v2/frame/g"
 )
@@ -36,4 +36,3 @@ type HTTPRes struct {
 	// 包含请求类型、请求ID、执行是否成功和返回数据
 	entity.HttpResult `json:",inline"`
 }
-

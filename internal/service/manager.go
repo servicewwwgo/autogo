@@ -6,8 +6,8 @@ package service
 import (
 	"context"
 
-	"node/internal/manager"
-	"node/internal/websocket"
+	"autogo/internal/manager"
+	"autogo/internal/websocket"
 
 	"github.com/gogf/gf/v2/frame/g"
 )

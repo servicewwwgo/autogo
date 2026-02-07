@@ -5,7 +5,7 @@
 package hello
 
 import (
-	"node/api/hello"
+	"autogo/api/hello"
 )
 
 type ControllerV1 struct{}

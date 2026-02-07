@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"time"
 
-	"node/internal/model/entity"
+	"autogo/internal/model/entity"
 
 	"github.com/gogf/gf/v2/frame/g"
 	"github.com/gogf/gf/v2/os/gcache"
@@ -135,7 +135,7 @@ func (irm *InstructionResultManager) WaitResult(ctx context.Context, instruction
 	// 创建等待通道（等待单个结果）
 	// 每个等待者都创建自己的通道，避免使用可能已关闭的旧通道
 	waiter := make(chan *entity.InstructionResult, 1)
-	
+
 	irm.mu.Lock()
 	// 如果已有通道，说明之前的等待者可能已经超时，但我们仍然创建新通道
 	// 这样可以避免使用可能已关闭的旧通道

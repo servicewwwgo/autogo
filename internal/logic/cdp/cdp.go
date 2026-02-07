@@ -7,10 +7,10 @@ import (
 	"fmt"
 	"time"
 
-	v1 "node/api/cdp/v1"
-	"node/internal/consts"
-	"node/internal/model/entity"
-	"node/internal/service"
+	v1 "autogo/api/cdp/v1"
+	"autogo/internal/consts"
+	"autogo/internal/model/entity"
+	"autogo/internal/service"
 
 	"github.com/gogf/gf/v2/frame/g"
 )
