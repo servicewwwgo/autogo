@@ -1,5 +1,21 @@
 // Package websocket 实现了WebSocket服务器功能
-// 负责处理浏览器节点的WebSocket连接、消息通信、节点管理、标签页同步、指令和CDP命令的传输
+//
+// 业务逻辑：提供浏览器节点与服务器之间的实时双向通信通道，支持节点注册、心跳保活、指令下发、
+// CDP命令执行和HTTP请求执行等功能，实现分布式浏览器自动化任务的分发和结果收集。
+//
+// 实现方式：基于 gorilla/websocket 库实现WebSocket协议，使用读写分离的协程模型（readPump/writePump），
+// 通过消息类型路由机制分发不同类型的消息，使用读写锁保证并发安全，支持节点重连和资源清理。
+//
+// 注意事项：
+//   - 节点连接断开后会有5分钟延迟清理机制，节点重新上线可取消清理任务
+//   - 发送通道容量为256，通道满时会返回错误，需要调用方处理
+//   - 当前未实现节点Token验证，生产环境需要添加身份验证
+//   - CheckOrigin 函数当前允许所有来源，生产环境应进行来源验证
+//
+// 相关代码：
+//   - internal/service/manager.go - InitManagers() 函数初始化WebSocket服务器
+//   - internal/cmd/cmd.go - 注册WebSocket路由
+//   - internal/manager/*.go - 各种结果管理器存储执行结果
 package websocket
 
 import (
@@ -20,7 +36,22 @@ import (
 )
 
 // WebSocketServer 是WebSocket服务器结构体
-// 负责处理浏览器节点的WebSocket连接和消息通信，管理节点连接、标签页同步、指令和CDP命令的传输
+//
+// 业务逻辑：管理所有浏览器节点的WebSocket连接，提供节点注册、消息发送、广播等功能，
+// 作为浏览器节点与服务器之间的通信桥梁，支持指令、CDP命令和HTTP请求的执行结果收集。
+//
+// 实现方式：使用 map 存储客户端连接，使用读写锁保证并发安全，通过管理器模式管理各种执行结果。
+//
+// 注意事项：
+//   - 使用 RWMutex 保证并发安全，读操作使用 RLock，写操作使用 Lock
+//   - clients map 的 key 为 nodeID，一个节点只能有一个活跃连接
+//   - pendingCleanups 用于跟踪待清理的节点，节点重新上线时可取消清理
+//
+// 相关代码：
+//   - internal/manager/node_manager.go - 节点状态管理
+//   - internal/manager/instruction_result_manager.go - 指令结果管理
+//   - internal/manager/cdp_result_manager.go - CDP结果管理
+//   - internal/manager/http_result_manager.go - HTTP结果管理
 type WebSocketServer struct {
 	// nodeManager 是节点管理器，用于管理所有浏览器节点的状态信息
 	nodeManager *manager.NodeManager
@@ -44,7 +75,22 @@ type WebSocketServer struct {
 }
 
 // Client 是WebSocket客户端连接结构体
-// 表示一个浏览器节点的WebSocket连接，包含连接对象、节点ID和消息发送通道
+//
+// 业务逻辑：表示一个浏览器节点的WebSocket连接实例，封装连接对象、消息通道和上下文，
+// 提供消息读取、写入和连接管理功能，支持异步消息发送和连接生命周期管理。
+//
+// 实现方式：使用独立的上下文管理连接生命周期，使用带缓冲的通道实现异步消息发送，
+// 通过 readPump 和 writePump 两个协程实现读写分离。
+//
+// 注意事项：
+//   - nodeID 在登录前为空，登录成功后由 registerClient 设置
+//   - sendChan 容量为256，通道满时发送会失败
+//   - ctx 和 cancel 用于管理连接生命周期，连接关闭时会取消上下文
+//
+// 相关代码：
+//   - readPump() 方法 - 消息读取协程
+//   - writePump() 方法 - 消息写入协程
+//   - handleMessage() 方法 - 消息处理逻辑
 type Client struct {
 	// nodeID 是节点的唯一标识符，用于标识该客户端连接所属的节点
 	nodeID string
@@ -62,12 +108,21 @@ type Client struct {
 }
 
 // NewWebSocketServer 创建并返回一个新的WebSocket服务器实例
-// 初始化WebSocket服务器，设置升级器参数和客户端映射表
-// nodeManager: 节点管理器实例，用于管理节点状态
-// tabManager: 标签页管理器实例，用于管理标签页状态
-// instructionResultManager: 指令执行结果管理器实例，用于存储指令执行结果
-// cdpResultManager: CDP执行结果管理器实例，用于存储CDP命令执行结果
-// 返回值: 初始化完成的WebSocket服务器实例
+//
+// 业务逻辑：初始化WebSocket服务器，建立与各种管理器的依赖关系，配置WebSocket升级器参数，
+// 为后续的WebSocket连接处理做好准备，确保服务器能够正确处理节点连接和消息传输。
+//
+// 实现方式：创建 WebSocketServer 结构体实例，初始化各个管理器字段，配置 upgrader 的缓冲区大小
+// 和来源检查函数，初始化客户端映射表和待清理任务映射表。
+//
+// 注意事项：
+//   - CheckOrigin 当前返回 true，允许所有来源连接，生产环境应实现来源验证
+//   - 读写缓冲区大小设置为1024字节，可根据实际消息大小调整
+//   - 所有管理器参数必须非 nil，否则会导致运行时错误
+//
+// 相关代码：
+//   - internal/service/manager.go - InitManagers() 函数调用此构造函数
+//   - HandleWebSocket() 方法 - 使用 upgrader 升级HTTP连接
 func NewWebSocketServer(
 	nodeManager *manager.NodeManager,
 	instructionResultManager *manager.InstructionResultManager,
@@ -93,8 +148,24 @@ func NewWebSocketServer(
 }
 
 // HandleWebSocket 处理WebSocket连接请求
-// 将HTTP连接升级为WebSocket连接，创建客户端连接并启动读写协程
-// r: HTTP请求对象，包含请求信息和响应写入器
+//
+// 业务逻辑：接收浏览器的WebSocket连接请求，将HTTP连接升级为WebSocket连接，
+// 创建客户端连接对象并启动消息读写协程，建立服务器与浏览器节点之间的实时通信通道。
+//
+// 实现方式：使用 upgrader 将 HTTP 连接升级为 WebSocket 连接，创建独立的上下文避免请求完成后被取消，
+// 创建 Client 实例并启动 readPump 和 writePump 两个协程处理消息读写。
+//
+// 注意事项：
+//   - 连接升级失败时会记录错误日志并返回，不会panic
+//   - 创建独立上下文 connCtx，避免请求完成后上下文被取消导致连接断开
+//   - 此时 nodeID 还未确定，需要等待客户端发送登录消息后才能注册
+//   - 如果客户端在登录前断开连接，不会执行注销操作（nodeID为空）
+//
+// 相关代码：
+//   - internal/cmd/cmd.go - 注册此函数为WebSocket路由处理器
+//   - readPump() 方法 - 消息读取协程
+//   - writePump() 方法 - 消息写入协程
+//   - handleLoginMessage() 方法 - 处理登录消息并设置 nodeID
 func (ws *WebSocketServer) HandleWebSocket(r *ghttp.Request) {
 	g.Log().Infof(r.GetCtx(), "收到WebSocket连接请求: remote_addr=%s", r.RemoteAddr)
 
@@ -128,9 +199,23 @@ func (ws *WebSocketServer) HandleWebSocket(r *ghttp.Request) {
 }
 
 // registerClient 注册客户端连接
-// 将客户端连接注册到服务器，如果该节点已有连接则先关闭旧连接
-// nodeID: 节点的唯一标识符
-// client: 要注册的客户端连接对象
+//
+// 业务逻辑：将客户端连接注册到服务器，建立节点ID与连接的映射关系，支持节点重连场景，
+// 如果节点已有旧连接则先关闭旧连接，如果节点有待清理任务则取消清理任务。
+//
+// 实现方式：使用写锁保证并发安全，检查是否存在旧连接并关闭，检查是否存在待清理任务并取消，
+// 设置 client.nodeID 并添加到 clients map 中。
+//
+// 注意事项：
+//   - 使用写锁 Lock，保证注册过程的原子性
+//   - 如果节点已有连接，会先关闭旧连接，避免重复连接
+//   - 如果节点有待清理任务，会取消清理任务，表示节点重新上线
+//   - 注册成功后，client.nodeID 会被设置，后续可以正常注销
+//
+// 相关代码：
+//   - handleLoginMessage() 方法 - 登录成功后调用此函数注册连接
+//   - unregisterClient() 方法 - 注销客户端连接
+//   - close() 方法 - 关闭客户端连接
 func (ws *WebSocketServer) registerClient(ctx context.Context, nodeID string, client *Client) {
 	ws.mu.Lock()
 	defer ws.mu.Unlock()
@@ -156,9 +241,23 @@ func (ws *WebSocketServer) registerClient(ctx context.Context, nodeID string, cl
 }
 
 // unregisterClient 注销客户端连接
-// 从服务器中移除客户端连接，关闭连接并清理相关资源
-// 启动延迟清理协程，5分钟后如果节点未重新上线则删除相关标签页
-// nodeID: 要注销的节点的唯一标识符
+//
+// 业务逻辑：从服务器中移除客户端连接，关闭连接并清理相关资源，从节点管理器中移除节点，
+// 创建延迟清理任务，如果节点在5分钟内未重新上线则执行清理操作（当前实现中清理任务已创建但未实现具体清理逻辑）。
+//
+// 实现方式：使用写锁保证并发安全，关闭客户端连接，从 clients map 中删除，从节点管理器中移除节点，
+// 创建取消通道并添加到 pendingCleanups map 中，用于后续取消清理任务。
+//
+// 注意事项：
+//   - 使用写锁 Lock，保证注销过程的原子性
+//   - 如果客户端不存在，只记录日志不执行操作
+//   - 创建了延迟清理任务但当前未实现具体清理逻辑，需要后续补充
+//   - 节点重新上线时，registerClient 会取消待清理任务
+//
+// 相关代码：
+//   - readPump() 方法 - 连接断开时调用此函数注销连接
+//   - registerClient() 方法 - 节点重新上线时取消清理任务
+//   - internal/manager/node_manager.go - RemoveNode() 方法移除节点
 func (ws *WebSocketServer) unregisterClient(ctx context.Context, nodeID string) {
 	ws.mu.Lock()
 	defer ws.mu.Unlock()
@@ -183,10 +282,27 @@ func (ws *WebSocketServer) unregisterClient(ctx context.Context, nodeID string) 
 }
 
 // SendToNode 向指定节点发送消息
-// 查找指定节点的客户端连接，将消息序列化后发送到客户端的发送通道
-// nodeID: 目标节点的唯一标识符
-// message: 要发送的消息内容，可以是任意可序列化为JSON的对象
-// 返回值: 如果发送成功返回nil，如果节点不在线或消息序列化失败或通道已满则返回错误
+//
+// 业务逻辑：向指定的浏览器节点发送消息，用于下发指令、CDP命令、HTTP请求等任务，
+// 或发送登录响应、心跳响应等控制消息，实现服务器到节点的单向通信。
+//
+// 实现方式：使用读锁查找节点连接，将消息序列化为JSON格式，通过非阻塞方式发送到客户端的发送通道，
+// 如果通道已满则返回错误，由调用方决定是否重试。
+//
+// 注意事项：
+//   - 使用读锁 RLock，只读操作不阻塞其他读操作
+//   - 节点不在线时返回错误，调用方需要处理节点离线情况
+//   - 消息序列化失败时返回错误，通常是消息结构体不支持JSON序列化
+//   - 通道已满时返回错误，调用方可以重试或记录日志
+//   - 发送是异步的，消息会先进入通道，由 writePump 协程实际发送
+//
+// 相关代码：
+//   - writePump() 方法 - 从发送通道读取消息并发送
+//   - handleLoginMessage() 方法 - 发送登录响应消息
+//   - handleHeartbeatMessage() 方法 - 发送心跳响应消息
+//   - internal/logic/instruction/instruction.go - 发送指令到节点
+//   - internal/logic/cdp/cdp.go - 发送CDP命令到节点
+//   - internal/logic/http/http.go - 发送HTTP请求到节点
 func (ws *WebSocketServer) SendToNode(ctx context.Context, nodeID string, message interface{}) error {
 	ws.mu.RLock()
 	client, exists := ws.clients[nodeID]
@@ -217,8 +333,23 @@ func (ws *WebSocketServer) SendToNode(ctx context.Context, nodeID string, messag
 }
 
 // BroadcastToAll 向所有连接的节点广播消息
-// 遍历所有客户端连接，将消息发送给每个节点
-// message: 要广播的消息内容，可以是任意可序列化为JSON的对象
+//
+// 业务逻辑：向所有已连接的浏览器节点广播消息，用于发送全局通知、配置更新等需要所有节点接收的消息，
+// 实现一对多的消息分发机制，确保所有节点都能收到相同的消息。
+//
+// 实现方式：先复制所有客户端连接列表（避免长时间持有锁），将消息序列化为JSON格式，
+// 遍历所有客户端并尝试发送消息，如果某个客户端的通道已满则记录警告但继续处理其他客户端。
+//
+// 注意事项：
+//   - 先复制客户端列表再释放锁，避免长时间持有锁影响其他操作
+//   - 消息序列化失败时直接返回，不发送任何消息
+//   - 某个客户端通道满时只记录警告，不影响其他客户端的消息发送
+//   - 广播是异步的，消息会先进入各客户端的发送通道
+//   - 广播期间如果有新节点连接，新节点不会收到此消息
+//
+// 相关代码：
+//   - SendToNode() 方法 - 向单个节点发送消息
+//   - writePump() 方法 - 实际发送消息到WebSocket连接
 func (ws *WebSocketServer) BroadcastToAll(ctx context.Context, message interface{}) {
 	// 先复制所有客户端连接，避免长时间持有锁
 	ws.mu.RLock()
@@ -248,8 +379,24 @@ func (ws *WebSocketServer) BroadcastToAll(ctx context.Context, message interface
 }
 
 // readPump 是客户端消息读取协程
-// 持续从WebSocket连接读取消息，处理消息并维护连接活跃状态
-// 当连接关闭或发生错误时，自动注销客户端并关闭连接
+//
+// 业务逻辑：持续从WebSocket连接读取消息，处理各种类型的消息（登录、心跳、指令结果、CDP结果、HTTP结果等），
+// 维护连接活跃状态，当连接断开时自动清理资源，确保连接异常时能够及时处理。
+//
+// 实现方式：使用 defer 确保协程退出时注销客户端并关闭连接，设置60秒读取超时和Pong消息处理器，
+// 循环读取消息并调用 handleMessage 处理，连接错误时退出循环触发清理。
+//
+// 注意事项：
+//   - 读取超时时间为60秒，超时后连接会自动关闭
+//   - Pong消息会重置读取超时时间，实现心跳保活机制
+//   - 只有 nodeID 不为空时才执行注销操作，避免登录前断开时的不必要操作
+//   - 意外的关闭错误会记录日志，正常关闭不记录错误
+//   - 协程退出时会自动关闭WebSocket连接
+//
+// 相关代码：
+//   - writePump() 方法 - 消息写入协程，发送Ping消息触发Pong响应
+//   - handleMessage() 方法 - 处理接收到的消息
+//   - unregisterClient() 方法 - 注销客户端连接
 func (c *Client) readPump(ctx context.Context) {
 	defer func() {
 		// 协程退出时，注销客户端连接并关闭WebSocket连接
@@ -286,8 +433,24 @@ func (c *Client) readPump(ctx context.Context) {
 }
 
 // writePump 是客户端消息写入协程
-// 持续从发送通道读取消息并写入WebSocket连接，同时定期发送Ping消息保持连接活跃
-// 当连接关闭或发生错误时，自动关闭连接
+//
+// 业务逻辑：持续从发送通道读取消息并写入WebSocket连接，实现异步消息发送机制，
+// 定期发送Ping消息保持连接活跃，当连接关闭或发生错误时自动关闭连接，确保消息能够及时发送到客户端。
+//
+// 实现方式：使用 select 监听发送通道和定时器，从通道读取消息并使用 NextWriter 批量写入，
+// 每54秒发送一次Ping消息，设置10秒写入超时，通道关闭时发送关闭消息并退出。
+//
+// 注意事项：
+//   - Ping消息间隔为54秒，小于读取超时的60秒，确保连接保持活跃
+//   - 写入超时时间为10秒，超时后连接会关闭
+//   - 使用 NextWriter 批量发送队列中的消息，提高发送效率
+//   - 通道关闭时会发送关闭消息，通知客户端连接即将关闭
+//   - 协程退出时会停止定时器并关闭WebSocket连接
+//
+// 相关代码：
+//   - readPump() 方法 - 消息读取协程，接收Pong消息重置读取超时
+//   - SendToNode() 方法 - 向发送通道写入消息
+//   - BroadcastToAll() 方法 - 向所有客户端发送通道写入消息
 func (c *Client) writePump(ctx context.Context) {
 	g.Log().Infof(ctx, "WebSocket客户端消息写入协程已启动: node_id=%s", c.nodeID)
 
@@ -340,8 +503,28 @@ func (c *Client) writePump(ctx context.Context) {
 }
 
 // handleMessage 处理接收到的WebSocket消息
-// 解析消息类型，根据消息类型调用相应的处理函数
-// message: 消息内容（JSON格式的字节数组）
+//
+// 业务逻辑：解析WebSocket消息的类型，根据消息类型路由到相应的处理函数，
+// 实现基于消息类型的消息分发机制，支持登录、心跳、错误、指令结果、CDP结果、HTTP结果等多种消息类型。
+//
+// 实现方式：将消息反序列化为 WSMessage 结构体获取消息类型，使用 switch 语句根据消息类型
+// 调用相应的处理函数，未知消息类型时记录警告日志。
+//
+// 注意事项：
+//   - 消息解析失败时记录错误日志并返回，不抛出panic
+//   - 使用 context.Background() 记录解析错误日志，避免使用可能已取消的上下文
+//   - 未知消息类型时只记录警告，不中断连接
+//   - 消息类型必须与 consts 包中定义的类型常量一致
+//
+// 相关代码：
+//   - internal/consts/consts.go - 消息类型常量定义
+//   - internal/model/entity/websocket.go - WSMessage 结构体定义
+//   - handleLoginMessage() 方法 - 处理登录消息
+//   - handleHeartbeatMessage() 方法 - 处理心跳消息
+//   - handleInstructionsMessage() 方法 - 处理指令结果消息
+//   - handleCDPMessage() 方法 - 处理CDP结果消息
+//   - handleHTTPMessage() 方法 - 处理HTTP结果消息
+//   - handleErrorMessage() 方法 - 处理错误消息
 func (c *Client) handleMessage(ctx context.Context, message []byte) {
 	var msg entity.WSMessage
 
@@ -378,8 +561,25 @@ func (c *Client) handleMessage(ctx context.Context, message []byte) {
 }
 
 // handleLoginMessage 处理登录消息
-// 解析登录请求，验证节点信息，注册节点和客户端连接，并回复登录成功消息
-// message: 登录消息的JSON字节数组
+//
+// 业务逻辑：处理浏览器节点的登录请求，验证节点信息并将节点注册到系统中，
+// 建立节点ID与WebSocket连接的映射关系，回复登录成功或失败消息，完成节点的身份认证和连接建立。
+//
+// 实现方式：解析登录消息为 WSLoginRequest 结构体，创建节点实体并添加到节点管理器，
+// 调用 registerClient 注册客户端连接（此时会设置 client.nodeID），构建并发送登录响应消息。
+//
+// 注意事项：
+//   - 当前未实现节点Token验证，生产环境需要添加Token验证逻辑
+//   - 添加节点失败时会发送登录失败响应，但此时 nodeID 还未设置，使用临时方式发送
+//   - 注册客户端时会关闭旧连接（如果存在），支持节点重连场景
+//   - 登录成功后，client.nodeID 会被设置，后续可以正常注销
+//   - 发送登录响应失败时只记录日志，不抛出panic
+//
+// 相关代码：
+//   - registerClient() 方法 - 注册客户端连接
+//   - internal/manager/node_manager.go - AddNode() 方法添加节点
+//   - internal/model/entity/websocket.go - WSLoginRequest 和 WSLoginResponse 结构体
+//   - internal/consts/consts.go - MsgTypeLogin 消息类型常量
 func (c *Client) handleLoginMessage(ctx context.Context, message []byte) {
 	var loginMsg entity.WSLoginRequest
 
@@ -447,8 +647,24 @@ func (c *Client) handleLoginMessage(ctx context.Context, message []byte) {
 }
 
 // handleHeartbeatMessage 处理心跳消息
-// 解析心跳请求，回复心跳响应消息，保持连接活跃，并更新节点的TTL
-// message: 心跳消息的JSON字节数组
+//
+// 业务逻辑：处理浏览器节点发送的心跳消息，更新节点的TTL（生存时间）延长节点在内存中的过期时间，
+// 回复心跳响应消息确认收到心跳，保持连接活跃状态，防止连接因长时间无活动而被关闭。
+//
+// 实现方式：解析心跳消息为 WSHeartbeatRequest 结构体，调用节点管理器的 UpdateNodeTTL 方法更新节点TTL，
+// 构建并发送心跳响应消息，发送失败时记录错误日志。
+//
+// 注意事项：
+//   - 心跳消息解析失败时只记录日志并返回，不中断连接
+//   - 更新节点TTL失败不会影响心跳响应，确保连接保持活跃
+//   - 发送心跳响应失败时记录错误日志，但不影响节点TTL更新
+//   - 心跳消息由客户端定期发送，服务器被动响应
+//
+// 相关代码：
+//   - internal/manager/node_manager.go - UpdateNodeTTL() 方法更新节点TTL
+//   - internal/model/entity/websocket.go - WSHeartbeatRequest 和 WSHeartbeatResponse 结构体
+//   - internal/consts/consts.go - MsgTypeHeartbeat 消息类型常量
+//   - writePump() 方法 - 定期发送Ping消息触发客户端Pong响应
 func (c *Client) handleHeartbeatMessage(ctx context.Context, message []byte) {
 	var heartbeatMsg entity.WSHeartbeatRequest
 
@@ -475,8 +691,25 @@ func (c *Client) handleHeartbeatMessage(ctx context.Context, message []byte) {
 }
 
 // handleInstructionsMessage 处理指令执行结果消息
-// 解析指令执行结果消息，将结果添加到指令执行结果管理器
-// message: 指令执行结果消息的JSON字节数组
+//
+// 业务逻辑：处理浏览器节点返回的指令执行结果，将结果存储到指令执行结果管理器中，
+// 供HTTP请求通过轮询方式获取结果，实现指令执行的异步结果收集机制。
+//
+// 实现方式：解析指令结果消息为 WSInstructionsResponse 结构体，如果消息包含执行结果，
+// 则调用指令结果管理器的 AddResult 方法存储结果，记录日志信息。
+//
+// 注意事项：
+//   - 消息解析失败时只记录日志并返回，不中断连接
+//   - 只有当消息包含结果（Results长度大于0）时才存储，避免存储空结果
+//   - 结果存储后由HTTP请求通过轮询方式获取，需要调用方主动查询
+//   - 结果管理器可能有容量限制，超出限制时可能丢弃旧结果
+//
+// 相关代码：
+//   - internal/manager/instruction_result_manager.go - AddResult() 方法存储结果
+//   - internal/model/entity/websocket.go - WSInstructionsResponse 结构体
+//   - internal/model/entity/instruction.go - InstructionResult 结构体
+//   - internal/consts/consts.go - MsgTypeInstructions 消息类型常量
+//   - internal/logic/instruction/instruction.go - 发送指令到节点并等待结果
 func (c *Client) handleInstructionsMessage(ctx context.Context, message []byte) {
 	var instructionsMsg entity.WSInstructionsResponse
 
@@ -495,8 +728,25 @@ func (c *Client) handleInstructionsMessage(ctx context.Context, message []byte) 
 }
 
 // handleCDPMessage 处理CDP命令执行结果消息
-// 解析CDP命令执行结果消息，将结果添加到CDP执行结果管理器
-// message: CDP命令执行结果消息的JSON字节数组
+//
+// 业务逻辑：处理浏览器节点返回的Chrome DevTools Protocol（CDP）命令执行结果，
+// 将结果存储到CDP执行结果管理器中，供HTTP请求通过轮询方式获取结果，实现CDP命令执行的异步结果收集机制。
+//
+// 实现方式：解析CDP结果消息为 WSCDPResponse 结构体，转换为 CDPResult 结构体，
+// 调用CDP结果管理器的 AddResult 方法存储结果，使用命令ID作为key便于后续查询。
+//
+// 注意事项：
+//   - 消息解析失败时只记录日志并返回，不中断连接
+//   - 使用命令ID作为存储key，确保结果能够被正确查询
+//   - 结果存储后由HTTP请求通过轮询方式获取，需要调用方主动查询
+//   - 结果管理器可能有容量限制，超出限制时可能丢弃旧结果
+//
+// 相关代码：
+//   - internal/manager/cdp_result_manager.go - AddResult() 方法存储结果
+//   - internal/model/entity/websocket.go - WSCDPResponse 结构体
+//   - internal/model/entity/cdp.go - CDPResult 结构体
+//   - internal/consts/consts.go - MsgTypeCDP 消息类型常量
+//   - internal/logic/cdp/cdp.go - 发送CDP命令到节点并等待结果
 func (c *Client) handleCDPMessage(ctx context.Context, message []byte) {
 	var cdpMsg entity.WSCDPResponse
 
@@ -520,8 +770,25 @@ func (c *Client) handleCDPMessage(ctx context.Context, message []byte) {
 }
 
 // handleHTTPMessage 处理HTTP请求执行结果消息
-// 解析HTTP请求执行结果消息，将结果添加到HTTP执行结果管理器
-// message: HTTP请求执行结果消息的JSON字节数组
+//
+// 业务逻辑：处理浏览器节点返回的HTTP请求执行结果，将结果存储到HTTP执行结果管理器中，
+// 供HTTP请求通过轮询方式获取结果，实现HTTP请求执行的异步结果收集机制。
+//
+// 实现方式：解析HTTP结果消息为 WSHTTPResponse 结构体，转换为 HttpResult 结构体，
+// 调用HTTP结果管理器的 AddResult 方法存储结果，使用请求ID作为key便于后续查询。
+//
+// 注意事项：
+//   - 消息解析失败时只记录日志并返回，不中断连接
+//   - 使用请求ID作为存储key，确保结果能够被正确查询
+//   - 结果存储后由HTTP请求通过轮询方式获取，需要调用方主动查询
+//   - 结果管理器可能有容量限制，超出限制时可能丢弃旧结果
+//
+// 相关代码：
+//   - internal/manager/http_result_manager.go - AddResult() 方法存储结果
+//   - internal/model/entity/websocket.go - WSHTTPResponse 结构体
+//   - internal/model/entity/http.go - HttpResult 结构体
+//   - internal/consts/consts.go - MsgTypeHTTP 消息类型常量
+//   - internal/logic/http/http.go - 发送HTTP请求到节点并等待结果
 func (c *Client) handleHTTPMessage(ctx context.Context, message []byte) {
 	var httpMsg entity.WSHTTPResponse
 
@@ -545,8 +812,22 @@ func (c *Client) handleHTTPMessage(ctx context.Context, message []byte) {
 }
 
 // handleErrorMessage 处理错误消息
-// 解析错误消息，记录错误日志
-// message: 错误消息的JSON字节数组
+//
+// 业务逻辑：处理浏览器节点发送的错误消息，记录节点端的错误信息到服务器日志中，
+// 便于排查节点端的问题，实现节点端错误的集中监控和日志记录。
+//
+// 实现方式：解析错误消息为 WSErrorMessage 结构体，使用日志记录错误信息，
+// 包含节点ID、错误类型、错误消息和错误代码等信息。
+//
+// 注意事项：
+//   - 消息解析失败时只记录日志并返回，不中断连接
+//   - 错误消息只记录日志，不进行其他处理，不向客户端发送响应
+//   - 错误消息由节点主动发送，表示节点端发生了错误
+//   - 错误代码和消息内容由节点端定义，服务器只负责记录
+//
+// 相关代码：
+//   - internal/model/entity/websocket.go - WSErrorMessage 结构体
+//   - internal/consts/consts.go - MsgTypeError 消息类型常量
 func (c *Client) handleErrorMessage(ctx context.Context, message []byte) {
 	var errorMsg entity.WSErrorMessage
 
@@ -561,8 +842,24 @@ func (c *Client) handleErrorMessage(ctx context.Context, message []byte) {
 }
 
 // close 关闭客户端连接并清理相关资源
-// 关闭发送通道和WebSocket连接
-// 注意：节点和标签页的清理由unregisterClient和延迟清理协程负责
+//
+// 业务逻辑：关闭客户端连接并清理相关资源，包括关闭发送通道、关闭WebSocket连接和取消上下文，
+// 确保连接资源能够及时释放，避免资源泄漏，为连接关闭提供统一的清理入口。
+//
+// 实现方式：关闭发送通道（会触发 writePump 协程退出），关闭WebSocket连接，
+// 取消连接级别的上下文（会取消所有使用该上下文的操作），记录关闭日志。
+//
+// 注意事项：
+//   - 关闭发送通道会触发 writePump 协程退出，该协程会发送关闭消息
+//   - WebSocket连接关闭失败时记录错误日志，但不影响其他清理操作
+//   - cancel 可能为 nil（理论上不应该），需要检查后再调用
+//   - 节点和标签页的清理由 unregisterClient 和延迟清理协程负责，不在此函数中处理
+//   - 此函数可以被多次调用，但只有第一次调用会生效（通道关闭后再次关闭会panic）
+//
+// 相关代码：
+//   - unregisterClient() 方法 - 注销客户端时调用此函数关闭连接
+//   - registerClient() 方法 - 注册新连接时关闭旧连接
+//   - readPump() 方法 - 连接断开时调用 unregisterClient 间接调用此函数
 func (c *Client) close(ctx context.Context) {
 	// 关闭发送消息通道
 	close(c.sendChan)

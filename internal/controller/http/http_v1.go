@@ -15,18 +15,61 @@ import (
 )
 
 // HTTP 处理执行HTTP请求的HTTP请求
-// 接收HTTP请求，调用逻辑层在指定节点上执行HTTP请求，并返回执行结果
-// ctx: 请求上下文，包含请求信息和取消信号
-// req: 执行HTTP请求的请求参数，包含节点ID和HTTP请求信息
-// 返回值: res是HTTP请求执行结果响应，包含请求执行结果；err是错误信息（如果有）
+//
+// 业务逻辑：接收客户端发起的HTTP请求执行请求，在指定的远程节点上执行HTTP请求，
+// 实现代理HTTP请求功能，支持在节点环境中发起HTTP请求并返回响应，满足爬虫和API测试需求。
+//
+// 实现方式：记录请求日志后，直接调用逻辑层的HTTP方法处理业务逻辑，控制器层不包含任何业务处理，
+// 保持分层架构的清晰性，所有业务逻辑都在逻辑层实现。
+//
+// 注意事项：
+//   - 节点必须在线才能执行HTTP请求，否则逻辑层会返回错误
+//   - HTTP请求执行是异步的，通过WebSocket与节点通信
+//   - 执行结果通过结果管理器异步返回，默认超时时间为5分钟
+//   - 请求参数中的NodeID、Type、ID字段必须有效
+//
+// 参数说明：
+//   - ctx: 请求上下文，包含请求信息和取消信号，用于日志记录和请求取消
+//   - req: 执行HTTP请求的请求参数，包含节点ID和HTTP请求信息（Method、Url、Headers、Body等）
+//
+// 返回值：
+//   - res: HTTP请求执行结果响应，包含请求执行结果和状态信息
+//   - err: 错误信息，如果节点不存在、节点离线或执行失败时返回
+//
+// 相关代码：
+//   - internal/logic/http/http.go - HTTP() 方法实现业务逻辑
+//   - internal/websocket/server.go - WebSocket服务器处理HTTP请求
+//   - internal/manager/http_result_manager.go - HTTP结果管理器
 func (c *ControllerV1) HTTP(ctx context.Context, req *v1.HTTPReq) (res *v1.HTTPRes, err error) {
 	g.Log().Infof(ctx, "收到执行HTTP请求请求: node_id=%s, type=%s, id=%s", req.NodeID, req.Type, req.ID)
 	return logichttp.New().HTTP(ctx, req)
 }
 
 // HTTPProxy 处理HTTP代理请求
-// 接收用户的HTTP请求，将其转换为HttpMessage并通过WebSocket发送给节点执行
-// 然后等待执行结果并返回给用户
+//
+// 业务逻辑：接收用户的HTTP请求，将其转换为内部HttpMessage格式并通过WebSocket发送给节点执行，
+// 实现HTTP代理功能，允许用户通过API网关在远程节点上执行HTTP请求，满足代理转发和爬虫需求。
+//
+// 实现方式：从HTTP请求中提取方法、路径、请求头、请求体等信息，构建HttpMessage结构体，
+// 调用逻辑层的HTTP方法执行请求，然后将执行结果（状态码、响应头、响应体）设置到HTTP响应中返回给用户。
+//
+// 注意事项：
+//   - 节点ID必须通过路径参数或查询参数提供，格式为 /api/http/{node_id}/...
+//   - 如果节点ID为空，返回400错误
+//   - 代理主机地址从配置文件读取，也可以通过Proxy-Host请求头覆盖
+//   - 如果代理主机未配置，返回503错误
+//   - Authorization请求头会被自动删除，避免泄露认证信息
+//   - 请求体通过io.ReadAll读取，大文件可能导致内存问题
+//   - 默认请求超时时间为180秒
+//   - 响应状态码、响应头、响应体都从执行结果中获取
+//
+// 参数说明：
+//   - r: GoFrame HTTP请求对象，包含请求的所有信息（方法、路径、请求头、请求体等）
+//
+// 相关代码：
+//   - internal/logic/http/http.go - HTTP() 方法执行HTTP请求
+//   - internal/model/entity/http.go - HttpMessage结构体定义
+//   - internal/websocket/server.go - WebSocket服务器处理HTTP请求
 func (c *ControllerV1) HTTPProxy(r *ghttp.Request) {
 	ctx := r.GetCtx()
 	nodeID := r.Get("node_id").String()
