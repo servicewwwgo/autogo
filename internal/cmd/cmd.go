@@ -30,6 +30,7 @@ import (
 	"autogo/internal/controller/hello"
 	"autogo/internal/controller/http"
 	"autogo/internal/controller/instruction"
+	"autogo/internal/controller/log"
 	"autogo/internal/controller/node"
 	"autogo/internal/middleware"
 	"autogo/internal/service"
@@ -116,6 +117,7 @@ var (
 					instruction.NewV1(), // 指令API：提供指令执行相关操作
 					cdp.NewV1(),         // CDP命令API：提供Chrome DevTools Protocol命令执行操作
 					http.NewV1(),        // HTTP请求API：提供HTTP请求执行操作
+					log.NewV1(),         // 日志API：提供日志查询和管理操作
 				)
 				// 业务逻辑：注册HTTP代理路由，将HTTP请求转发到指定的浏览器节点执行
 				// 实现方式：使用ALL方法注册所有HTTP方法的路由，匹配/api/http/{node_id}/*路径模式

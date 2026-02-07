@@ -47,6 +47,12 @@ const (
 	// MsgTypeHTTP 是HTTP请求消息类型，用于传输HTTP请求相关信息
 	// 相关代码：internal/websocket/server.go - handleHTTP() 函数
 	MsgTypeHTTP = "http"
+	// MsgTypeLog 是日志消息类型，客户端发送此类型消息传输日志信息
+	// 相关代码：internal/websocket/server.go - handleLogMessage() 函数
+	MsgTypeLog = "log"
+	// MsgTypeLogger 是Logger控制消息类型，服务器发送此类型消息控制客户端的Logger开关
+	// 相关代码：internal/websocket/server.go - handleLoggerMessage() 函数
+	MsgTypeLogger = "logger"
 )
 
 // WebSocket路径常量，定义了WebSocket服务的访问路径
@@ -92,4 +98,7 @@ const (
 	// APIPathHTTP 是HTTP请求API的路径，用于执行HTTP请求
 	// 相关代码：internal/controller/http/http.go - HTTP请求执行接口
 	APIPathHTTP = "/api/http"
+	// APIPathLog 是日志API的路径，用于查询和管理节点日志
+	// 相关代码：internal/controller/log/log.go - 日志查询接口
+	APIPathLog = "/api/log"
 )

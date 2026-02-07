@@ -50,6 +50,9 @@ var (
 	// httpResultManager 是HTTP执行结果管理器实例，负责存储和管理HTTP请求执行的结果
 	// 相关代码：internal/manager/http_result_manager.go
 	httpResultManager *manager.HttpResultManager
+	// logResultManager 是日志结果管理器实例，负责存储和管理节点的日志信息
+	// 相关代码：internal/manager/log_result_manager.go
+	logResultManager *manager.LogResultManager
 	// wsServer 是WebSocket服务器实例，负责处理WebSocket连接和消息传输
 	// 相关代码：internal/websocket/server.go
 	wsServer *websocket.WebSocketServer
@@ -89,7 +92,10 @@ func InitManagers() {
 	httpResultManager = manager.NewHttpResultManager()
 	g.Log().Infof(ctx, "HTTP结果管理器初始化完成")
 
-	wsServer = websocket.NewWebSocketServer(nodeManager, instructionResultManager, cdpResultManager, httpResultManager)
+	logResultManager = manager.NewLogResultManager(ctx)
+	g.Log().Infof(ctx, "日志结果管理器初始化完成")
+
+	wsServer = websocket.NewWebSocketServer(nodeManager, instructionResultManager, cdpResultManager, httpResultManager, logResultManager)
 	g.Log().Infof(ctx, "WebSocket服务器初始化完成")
 
 	g.Log().Infof(ctx, "所有管理器和服务实例初始化完成")
@@ -167,6 +173,25 @@ func GetCDPResultManager() *manager.CDPResultManager {
 //   - internal/websocket/server.go - WebSocket 服务器接收 HTTP 执行结果
 func GetHttpResultManager() *manager.HttpResultManager {
 	return httpResultManager
+}
+
+// GetLogResultManager 获取日志结果管理器实例
+//
+// 业务逻辑：提供统一的日志结果管理器访问接口，供业务逻辑层存储和查询节点的日志信息。
+//
+// 实现方式：直接返回包级变量 logResultManager，如果未初始化则返回 nil。
+//
+// 注意事项：
+//   - 返回值可能为 nil（在 InitManagers() 调用前），调用方应检查返回值
+//   - 返回的是全局单例实例，所有调用者共享同一个实例
+//   - 管理器使用内存存储，应用重启后数据会丢失
+//   - 日志数据通过TTL自动管理过期（默认30分钟）
+//
+// 相关代码：
+//   - internal/logic/log/log.go - 日志查询和管理逻辑
+//   - internal/websocket/server.go - WebSocket 服务器接收日志消息
+func GetLogResultManager() *manager.LogResultManager {
+	return logResultManager
 }
 
 // GetWebSocketServer 获取WebSocket服务器实例

@@ -38,9 +38,9 @@ import (
 // WebSocketServer 是WebSocket服务器结构体
 //
 // 业务逻辑：管理所有浏览器节点的WebSocket连接，提供节点注册、消息发送、广播等功能，
-// 作为浏览器节点与服务器之间的通信桥梁，支持指令、CDP命令和HTTP请求的执行结果收集。
+// 作为浏览器节点与服务器之间的通信桥梁，支持指令、CDP命令、HTTP请求的执行结果收集和日志消息收集。
 //
-// 实现方式：使用 map 存储客户端连接，使用读写锁保证并发安全，通过管理器模式管理各种执行结果。
+// 实现方式：使用 map 存储客户端连接，使用读写锁保证并发安全，通过管理器模式管理各种执行结果和日志信息。
 //
 // 注意事项：
 //   - 使用 RWMutex 保证并发安全，读操作使用 RLock，写操作使用 Lock
@@ -52,6 +52,7 @@ import (
 //   - internal/manager/instruction_result_manager.go - 指令结果管理
 //   - internal/manager/cdp_result_manager.go - CDP结果管理
 //   - internal/manager/http_result_manager.go - HTTP结果管理
+//   - internal/manager/log_result_manager.go - 日志结果管理
 type WebSocketServer struct {
 	// nodeManager 是节点管理器，用于管理所有浏览器节点的状态信息
 	nodeManager *manager.NodeManager
@@ -61,6 +62,8 @@ type WebSocketServer struct {
 	cdpResultManager *manager.CDPResultManager
 	// httpResultManager 是HTTP执行结果管理器，用于存储和管理HTTP请求执行的结果
 	httpResultManager *manager.HttpResultManager
+	// logResultManager 是日志结果管理器，用于存储和管理节点的日志信息
+	logResultManager *manager.LogResultManager
 	// upgrader 是WebSocket升级器，用于将HTTP连接升级为WebSocket连接
 	upgrader websocket.Upgrader
 	// clients 是客户端连接映射表，key为node_id（节点ID），value为客户端连接对象
@@ -112,8 +115,9 @@ type Client struct {
 // 业务逻辑：初始化WebSocket服务器，建立与各种管理器的依赖关系，配置WebSocket升级器参数，
 // 为后续的WebSocket连接处理做好准备，确保服务器能够正确处理节点连接和消息传输。
 //
-// 实现方式：创建 WebSocketServer 结构体实例，初始化各个管理器字段，配置 upgrader 的缓冲区大小
-// 和来源检查函数，初始化客户端映射表和待清理任务映射表。
+// 实现方式：创建 WebSocketServer 结构体实例，初始化各个管理器字段（节点管理器、指令结果管理器、
+// CDP结果管理器、HTTP结果管理器、日志结果管理器），配置 upgrader 的缓冲区大小和来源检查函数，
+// 初始化客户端映射表和待清理任务映射表。
 //
 // 注意事项：
 //   - CheckOrigin 当前返回 true，允许所有来源连接，生产环境应实现来源验证
@@ -128,12 +132,14 @@ func NewWebSocketServer(
 	instructionResultManager *manager.InstructionResultManager,
 	cdpResultManager *manager.CDPResultManager,
 	httpResultManager *manager.HttpResultManager,
+	logResultManager *manager.LogResultManager,
 ) *WebSocketServer {
 	return &WebSocketServer{
 		nodeManager:              nodeManager,
 		instructionResultManager: instructionResultManager,
 		cdpResultManager:         cdpResultManager,
 		httpResultManager:        httpResultManager,
+		logResultManager:         logResultManager,
 		// 配置WebSocket升级器，设置读写缓冲区大小和来源检查函数
 		upgrader: websocket.Upgrader{
 			ReadBufferSize:  1024, // 读缓冲区大小为1024字节
@@ -505,7 +511,7 @@ func (c *Client) writePump(ctx context.Context) {
 // handleMessage 处理接收到的WebSocket消息
 //
 // 业务逻辑：解析WebSocket消息的类型，根据消息类型路由到相应的处理函数，
-// 实现基于消息类型的消息分发机制，支持登录、心跳、错误、指令结果、CDP结果、HTTP结果等多种消息类型。
+// 实现基于消息类型的消息分发机制，支持登录、心跳、错误、指令结果、CDP结果、HTTP结果、日志消息、Logger控制消息等多种消息类型。
 //
 // 实现方式：将消息反序列化为 WSMessage 结构体获取消息类型，使用 switch 语句根据消息类型
 // 调用相应的处理函数，未知消息类型时记录警告日志。
@@ -525,6 +531,8 @@ func (c *Client) writePump(ctx context.Context) {
 //   - handleCDPMessage() 方法 - 处理CDP结果消息
 //   - handleHTTPMessage() 方法 - 处理HTTP结果消息
 //   - handleErrorMessage() 方法 - 处理错误消息
+//   - handleLogMessage() 方法 - 处理日志消息
+//   - handleLoggerMessage() 方法 - 处理Logger控制消息
 func (c *Client) handleMessage(ctx context.Context, message []byte) {
 	var msg entity.WSMessage
 
@@ -554,6 +562,12 @@ func (c *Client) handleMessage(ctx context.Context, message []byte) {
 	case consts.MsgTypeHTTP:
 		// 处理HTTP请求执行结果消息
 		c.handleHTTPMessage(ctx, message)
+	case consts.MsgTypeLog:
+		// 处理日志消息
+		c.handleLogMessage(ctx, message)
+	case consts.MsgTypeLogger:
+		// 处理Logger控制消息
+		c.handleLoggerMessage(ctx, message)
 	default:
 		// 未知消息类型，记录警告
 		g.Log().Warningf(ctx, "未知消息类型: %s", msg.Type)
@@ -839,6 +853,94 @@ func (c *Client) handleErrorMessage(ctx context.Context, message []byte) {
 
 	// 记录节点错误消息日志
 	g.Log().Errorf(ctx, "收到节点错误消息: node_id=%s, error=%s, message=%s, code=%d", c.nodeID, errorMsg.Data.Error, errorMsg.Data.Message, errorMsg.Data.Code)
+}
+
+// handleLogMessage 处理日志消息
+//
+// 业务逻辑：处理浏览器节点发送的日志消息，将日志信息存储到日志结果管理器中，
+// 实现远程日志收集和监控功能，便于服务器端统一管理和监控客户端运行状态。
+//
+// 实现方式：解析日志消息为 WSLogMessage 结构体，提取日志信息（消息、级别、时间戳、来源），
+// 如果时间戳未提供则由服务器端生成，调用日志结果管理器的 AddLog 方法存储日志。
+//
+// 注意事项：
+//   - 消息解析失败时只记录日志并返回，不中断连接
+//   - 如果时间戳未提供，使用当前时间（毫秒）作为时间戳
+//   - 日志消息由客户端主动发送，服务器接收后存储到LogResultManager
+//   - 日志级别应该使用标准值（DEBUG、INFO、WARN、ERROR），大小写敏感
+//   - 只有登录成功的节点才能发送日志消息（nodeID不为空）
+//
+// 相关代码：
+//   - internal/model/entity/websocket.go - WSLogMessage 结构体
+//   - internal/model/entity/log.go - LogEntry 结构体
+//   - internal/consts/consts.go - MsgTypeLog 消息类型常量
+//   - internal/manager/log_result_manager.go - AddLog() 方法存储日志
+func (c *Client) handleLogMessage(ctx context.Context, message []byte) {
+	var logMsg entity.WSLogMessage
+
+	// 解析日志消息
+	if err := json.Unmarshal(message, &logMsg); err != nil {
+		g.Log().Errorf(ctx, "日志消息解析失败: %v", err)
+		return
+	}
+
+	// 检查节点是否已登录（nodeID不为空）
+	if c.nodeID == "" {
+		g.Log().Warningf(ctx, "收到未登录节点的日志消息，忽略")
+		return
+	}
+
+	// 如果时间戳未提供，使用当前时间（毫秒）
+	timestamp := logMsg.Data.Timestamp
+	if timestamp == 0 {
+		timestamp = time.Now().UnixMilli()
+	}
+
+	// 构建日志条目
+	logEntry := &entity.LogEntry{
+		Message:   logMsg.Data.Message,
+		Level:     logMsg.Data.Level,
+		Timestamp: timestamp,
+		Source:    logMsg.Data.Source,
+	}
+
+	// 将日志添加到日志结果管理器
+	if err := c.server.logResultManager.AddLog(ctx, c.nodeID, logEntry); err != nil {
+		g.Log().Errorf(ctx, "添加日志失败: node_id=%s, error=%v", c.nodeID, err)
+		return
+	}
+
+	g.Log().Debugf(ctx, "收到节点日志消息: node_id=%s, level=%s, message=%s", c.nodeID, logEntry.Level, logEntry.Message)
+}
+
+// handleLoggerMessage 处理Logger控制消息
+//
+// 业务逻辑：处理浏览器节点发送的Logger控制消息，记录节点的Logger状态变化，
+// 用于监控和调试，了解客户端Logger的开启和关闭状态。
+//
+// 实现方式：解析Logger控制消息为 WSLoggerMessage 结构体，记录Logger状态变化日志，
+// 当前实现仅记录日志，不进行其他处理，后续可以根据需要扩展功能。
+//
+// 注意事项：
+//   - 消息解析失败时只记录日志并返回，不中断连接
+//   - Logger控制消息由客户端主动发送，表示客户端Logger状态发生变化
+//   - Enable字段为true表示开启Logger，false表示关闭Logger
+//   - 当前实现仅记录日志，不向客户端发送响应
+//
+// 相关代码：
+//   - internal/model/entity/websocket.go - WSLoggerMessage 结构体
+//   - internal/consts/consts.go - MsgTypeLogger 消息类型常量
+func (c *Client) handleLoggerMessage(ctx context.Context, message []byte) {
+	var loggerMsg entity.WSLoggerMessage
+
+	// 解析Logger控制消息
+	if err := json.Unmarshal(message, &loggerMsg); err != nil {
+		g.Log().Errorf(ctx, "Logger控制消息解析失败: %v", err)
+		return
+	}
+
+	// 记录Logger状态变化日志
+	g.Log().Infof(ctx, "收到节点Logger控制消息: node_id=%s, enable=%v", c.nodeID, loggerMsg.Data.Enable)
 }
 
 // close 关闭客户端连接并清理相关资源

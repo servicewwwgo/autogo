@@ -406,3 +406,100 @@ type WSHTTPResponse struct {
 	// Data 是HTTP请求执行结果数据，包含HttpResult对象
 	Data HttpResult `json:"data"`
 }
+
+// LogMessageData 是日志消息的数据结构
+//
+// 业务逻辑：定义客户端发送的日志消息的数据结构，包含日志消息内容、级别、时间戳和来源等信息，
+// 用于客户端向服务器传输日志信息，实现远程日志收集和监控功能。
+//
+// 实现方式：使用结构体定义日志消息的各个字段，通过JSON序列化传输，
+// Message和Level字段为必需，Timestamp和Source字段为可选。
+//
+// 注意事项：
+//   - Message字段为必需，包含日志的具体内容
+//   - Level字段为必需，使用字符串表示日志级别（DEBUG、INFO、WARN、ERROR）
+//   - Timestamp字段为可选，如果未提供则由服务器端生成
+//   - Source字段为可选，用于标识日志来源（如模块名、函数名），便于定位问题
+//
+// 相关代码：
+//   - internal/websocket/server.go - handleLogMessage() 函数处理日志消息
+//   - internal/manager/log_result_manager.go - AddLog() 函数存储日志
+type LogMessageData struct {
+	// Message 是日志消息内容，包含日志的具体信息
+	Message string `json:"message"`
+	// Level 是日志级别，用于分类日志（DEBUG、INFO、WARN、ERROR）
+	Level string `json:"level"`
+	// Timestamp 是日志时间戳，单位为毫秒，如果未提供则由服务器端生成
+	Timestamp int64 `json:"timestamp,omitempty"`
+	// Source 是日志来源，用于标识日志产生的模块或函数，便于定位问题
+	Source string `json:"source,omitempty"`
+}
+
+// WSLogMessage 是WebSocket日志消息结构
+//
+// 业务逻辑：用于在WebSocket连接中传输日志信息，支持客户端向服务器发送日志消息，
+// 实现远程日志收集和监控功能，便于服务器端统一管理和监控客户端运行状态。
+//
+// 实现方式：使用结构体定义消息类型和日志数据，通过JSON序列化传输，
+// Type字段固定为"log"，Data字段包含LogMessageData对象。
+//
+// 注意事项：
+//   - Type字段必须为consts.MsgTypeLog，用于消息类型路由
+//   - Data字段包含完整的日志信息，包括消息、级别、时间戳和来源
+//   - 日志消息由客户端主动发送，服务器接收后存储到LogResultManager
+//   - 生产环境建议客户端仅发送WARN和ERROR级别的日志，减少网络传输
+//
+// 相关代码：
+//   - internal/websocket/server.go - handleLogMessage() 函数接收并处理日志消息
+//   - internal/manager/log_result_manager.go - AddLog() 函数存储日志
+type WSLogMessage struct {
+	// Type 是消息类型，通常为"log"
+	Type string `json:"type"`
+	// Data 是日志消息数据，包含LogMessageData对象
+	Data LogMessageData `json:"data"`
+}
+
+// LoggerMessageData 是Logger控制消息的数据结构
+//
+// 业务逻辑：定义服务器向客户端发送的Logger控制消息的数据结构，用于动态控制客户端的Logger开关，
+// 实现日志传输的动态控制，减少不必要的网络流量，优化系统性能。
+//
+// 实现方式：使用结构体定义Enable字段，通过JSON序列化传输，
+// Enable字段为必需，true表示开启Logger，false表示关闭Logger。
+//
+// 注意事项：
+//   - Enable字段为必需，true表示开启Logger，客户端开始发送日志消息
+//   - Enable字段为false时，客户端停止发送日志消息，减少网络传输
+//   - 服务器可以根据需要动态控制客户端的日志传输，优化系统性能
+//
+// 相关代码：
+//   - internal/websocket/server.go - handleLoggerMessage() 函数处理Logger控制消息
+//   - internal/websocket/server.go - SendToNode() 函数发送Logger控制消息
+type LoggerMessageData struct {
+	// Enable 表示是否开启Logger，true表示开启Logger，false表示关闭Logger
+	Enable bool `json:"enable"`
+}
+
+// WSLoggerMessage 是WebSocket Logger控制消息结构
+//
+// 业务逻辑：用于在WebSocket连接中传输Logger控制消息，支持服务器向客户端发送Logger开关控制命令，
+// 实现日志传输的动态控制，减少不必要的网络流量，优化系统性能。
+//
+// 实现方式：使用结构体定义消息类型和Logger控制数据，通过JSON序列化传输，
+// Type字段固定为"logger"，Data字段包含LoggerMessageData对象。
+//
+// 注意事项：
+//   - Type字段必须为consts.MsgTypeLogger，用于消息类型路由
+//   - Data字段包含Logger控制信息，Enable字段控制Logger的开关
+//   - Logger控制消息由服务器主动发送，客户端收到后根据Enable字段决定是否发送日志
+//   - 服务器可以根据系统负载、日志级别等条件动态控制客户端的日志传输
+//
+// 相关代码：
+//   - internal/websocket/server.go - handleLoggerMessage() 函数处理Logger控制消息
+//   - internal/websocket/server.go - SendToNode() 函数发送Logger控制消息
+type WSLoggerMessage struct {
+	// Type 是消息类型，通常为"logger"
+	Type string `json:"type"`
+	// Data 是Logger控制消息数据，包含LoggerMessageData对象
+	Data LoggerMessageData `json:"data"`
+}
