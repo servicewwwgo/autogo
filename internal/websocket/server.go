@@ -634,6 +634,11 @@ func (c *Client) handleLoginMessage(ctx context.Context, message []byte) {
 		return
 	}
 
+	// 业务逻辑：将sessionID存储到context中，供后续处理使用（包括AddNode）
+	// 实现方式：使用context.WithValue创建新的context，将sessionID存储到context中
+	// 注意事项：更新ctx以包含sessionID，AddNode和其他后续操作都可以从context中获取sessionID
+	ctx = context.WithValue(ctx, consts.CtxKeySessionID, sessionID)
+
 	// 创建节点实体对象
 	node := &entity.Node{
 		NodeType:  loginMsg.Data.NodeType,  // 节点类型
@@ -667,10 +672,9 @@ func (c *Client) handleLoginMessage(ctx context.Context, message []byte) {
 		return
 	}
 
-	// 业务逻辑：将sessionID存储到context中，供后续处理使用
-	// 实现方式：使用context.WithValue创建新的context，将sessionID存储到context中
-	// 注意事项：更新client.ctx以包含sessionID，后续所有使用此context的操作都可以获取sessionID
-	ctx = context.WithValue(ctx, consts.CtxKeySessionID, sessionID)
+	// 业务逻辑：更新client.ctx以包含sessionID，确保后续WebSocket消息处理都能获取sessionID
+	// 实现方式：ctx已经在AddNode之前设置了sessionID，这里只需要更新client.ctx
+	// 注意事项：后续所有使用client.ctx的操作都可以通过consts.GetSessionIDFromCtx()获取sessionID
 	c.ctx = ctx
 
 	// 注册客户端连接（此时会设置client.nodeID）

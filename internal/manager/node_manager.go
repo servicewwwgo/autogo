@@ -20,9 +20,12 @@ package manager
 
 import (
 	"context"
+	"fmt"
 	"sort"
+	"strings"
 	"time"
 
+	"autogo/internal/consts"
 	"autogo/internal/model/entity"
 
 	"github.com/gogf/gf/v2/container/gmap"
@@ -34,22 +37,52 @@ import (
 const (
 	// nodeDefaultTTL 是节点的默认过期时间（30分钟）
 	nodeDefaultTTL = 30 * time.Minute
+	// nodeKeySeparator 是节点key中sessionID和nodeID/nodeName之间的分隔符
+	nodeKeySeparator = ":"
 )
+
+// buildNodeKey 构建包含sessionID的节点key
+//
+// 业务逻辑：根据sessionID和nodeID构建唯一的节点key，确保不同sessionID下的相同nodeID被视为不同节点
+// 实现方式：使用分隔符连接sessionID和nodeID，如果sessionID为空则只使用nodeID（向后兼容）
+// 注意事项：sessionID为空时保持向后兼容，但建议所有调用都提供sessionID
+func buildNodeKey(sessionID string, nodeID string) string {
+	if sessionID == "" {
+		return nodeID
+	}
+	return fmt.Sprintf("%s%s%s", sessionID, nodeKeySeparator, nodeID)
+}
+
+// buildNameKey 构建包含sessionID的节点名称key
+//
+// 业务逻辑：根据sessionID和nodeName构建唯一的节点名称key，确保不同sessionID下的相同nodeName被视为不同节点
+// 实现方式：使用分隔符连接sessionID和nodeName，如果sessionID为空则只使用nodeName（向后兼容）
+// 注意事项：sessionID为空时保持向后兼容，但建议所有调用都提供sessionID
+func buildNameKey(sessionID string, nodeName string) string {
+	if sessionID == "" {
+		return nodeName
+	}
+	return fmt.Sprintf("%s%s%s", sessionID, nodeKeySeparator, nodeName)
+}
 
 // NodeManager 是节点管理器，负责管理所有浏览器节点的状态信息
 //
 // 业务逻辑：管理系统中所有浏览器节点的生命周期和状态信息，支持节点的注册、查询、更新和删除，
 // 通过TTL机制自动检测和清理离线节点，维护节点名称到节点ID的映射关系，提供高效的节点查询功能。
+// 根据sessionID区分不同会话下的节点，确保不同sessionID下的相同nodeID或nodeName被视为不同节点。
 //
-// 实现方式：使用内存缓存（gcache）存储节点数据，使用gmap.Map维护节点名称到节点ID的映射关系，
+// 实现方式：使用内存缓存（gcache）存储节点数据，key格式为"sessionID:nodeID"，
+// 使用gmap.Map维护节点名称到节点ID的映射关系，key格式为"sessionID:nodeName"，value格式为"sessionID:nodeID"，
 // 使用读写锁保护并发访问，通过TTL（默认30分钟）自动管理节点过期。节点发送心跳时会更新TTL。
 //
 // 注意事项：
-//   - 每个nodeID只保存一个节点，新节点会覆盖旧节点
-//   - 节点名称到节点ID的映射是一对一关系，如果多个节点使用相同名称，只有最后一个会被映射
+//   - 每个sessionID下的nodeID只保存一个节点，新节点会覆盖旧节点
+//   - 不同sessionID下的相同nodeID被视为不同节点，互不影响
+//   - 节点名称到节点ID的映射按sessionID区分，不同sessionID下的相同nodeName映射到不同的nodeID
 //   - 节点超过TTL未更新会被视为离线并自动清理
 //   - 所有数据存储在内存中，应用重启后数据会丢失
 //   - 使用读写锁确保并发安全，读操作使用RLock，写操作使用Lock
+//   - 所有方法都需要从context中获取sessionID，如果context中没有sessionID，则使用空字符串（向后兼容）
 //
 // 相关代码：
 //   - internal/service/manager.go - GetNodeManager() 获取管理器实例
@@ -57,9 +90,11 @@ const (
 //   - internal/logic/node/node.go - 节点相关的业务逻辑
 type NodeManager struct {
 	// nodes 存储节点ID到节点信息及过期时间的映射
+	// key: sessionID:nodeID 格式的组合key，用于区分不同sessionID下的相同nodeID
 	nodes *gcache.Cache
 	// nameToID 是节点名称到节点ID的映射
-	// key: 节点名称，value: 节点ID
+	// key: sessionID:nodeName 格式的组合key，用于区分不同sessionID下的相同nodeName
+	// value: sessionID:nodeID 格式的组合key，与nodes的key格式一致
 	nameToID *gmap.Map
 	// rwmu 是读写锁，用于保护 nameToID 的并发访问
 	rwmu gmutex.RWMutex
@@ -98,15 +133,19 @@ func NewNodeManager(ctx context.Context) *NodeManager {
 //
 // 业务逻辑：当浏览器节点连接到系统时，调用此方法注册节点信息，建立节点ID和节点名称的映射关系，
 // 设置节点的过期时间，确保系统能够识别和管理该节点，支持节点的动态注册和更新。
+// 根据context中的sessionID区分不同会话下的节点，确保不同sessionID下的相同nodeID或nodeName被视为不同节点。
 //
-// 实现方式：使用写锁保护并发访问，将节点存储到内存缓存（gcache）中，设置TTL为30分钟，
+// 实现方式：使用写锁保护并发访问，从context中获取sessionID，构建"sessionID:nodeID"格式的key存储节点，
+// 构建"sessionID:nodeName"格式的key存储名称映射，设置TTL为30分钟，
 // 同步更新节点名称到节点ID的映射表（nameToID），如果节点名称已存在，新映射会覆盖旧映射。
 //
 // 注意事项：
-//   - 每个nodeID只保存一个节点，新节点会覆盖旧节点
-//   - 节点名称到节点ID的映射是一对一关系，如果多个节点使用相同名称，只有最后一个会被映射
+//   - 每个sessionID下的nodeID只保存一个节点，新节点会覆盖旧节点
+//   - 不同sessionID下的相同nodeID被视为不同节点，互不影响
+//   - 节点名称到节点ID的映射按sessionID区分，不同sessionID下的相同nodeName映射到不同的nodeID
 //   - TTL为30分钟，节点需要定期发送心跳（UpdateNodeTTL）来保持在线状态
 //   - 使用写锁确保并发安全，但会阻塞其他读写操作
+//   - context中必须包含sessionID（通过consts.CtxKeySessionID），如果不存在则使用空字符串（向后兼容）
 //
 // 相关代码：
 //   - internal/websocket/server.go - WebSocket服务器处理节点连接时调用此方法
@@ -122,20 +161,26 @@ func (nm *NodeManager) AddNode(ctx context.Context, nodeID string, node *entity.
 	nm.rwmu.Lock()
 	defer nm.rwmu.Unlock()
 
-	nm.nodes.Set(ctx, nodeID, node, nodeDefaultTTL)
+	// 从context中获取sessionID，用于区分不同sessionID下的节点
+	sessionID := consts.GetSessionIDFromCtx(ctx)
+	nodeKey := buildNodeKey(sessionID, nodeID)
+	nameKey := buildNameKey(sessionID, node.NodeName)
 
-	nm.nameToID.Set(node.NodeName, nodeID)
+	nm.nodes.Set(ctx, nodeKey, node, nodeDefaultTTL)
 
-	g.Log().Infof(ctx, "节点已添加/更新: node_id=%s, node_name=%s", nodeID, node.NodeName)
+	nm.nameToID.Set(nameKey, nodeKey)
+
+	g.Log().Infof(ctx, "节点已添加/更新: session_id=%s, node_id=%s, node_name=%s", sessionID, nodeID, node.NodeName)
 	return nil
 }
 
 // RemoveNode 移除指定ID的节点
 //
 // 业务逻辑：当节点断开连接或需要手动移除节点时，调用此方法清理节点数据，
-// 释放内存资源，同时删除节点名称映射关系，确保系统状态的一致性。
+// 释放内存资源，同时删除节点名称映射关系，确保系统状态的一致性。根据context中的sessionID删除对应会话下的节点。
 //
-// 实现方式：使用写锁保护并发访问，从内存缓存中删除节点，如果节点存在则获取节点信息，
+// 实现方式：使用写锁保护并发访问，从context中获取sessionID，构建"sessionID:nodeID"格式的key，
+// 从内存缓存中删除节点，如果节点存在则获取节点信息，构建"sessionID:nodeName"格式的key，
 // 从节点名称映射表中删除对应的映射关系，确保节点数据完全清理。
 //
 // 注意事项：
@@ -143,6 +188,8 @@ func (nm *NodeManager) AddNode(ctx context.Context, nodeID string, node *entity.
 //   - 删除节点后，GetNode()和GetNodeByName()都会返回false
 //   - 使用写锁，会阻塞其他读写操作
 //   - 节点名称映射会被同步删除
+//   - 只删除当前sessionID下的节点，不同sessionID下的相同nodeID被视为不同节点
+//   - context中必须包含sessionID（通过consts.CtxKeySessionID），如果不存在则使用空字符串（向后兼容）
 //
 // 相关代码：
 //   - internal/websocket/server.go - WebSocket服务器处理节点断开连接时调用此方法
@@ -153,33 +200,40 @@ func (nm *NodeManager) RemoveNode(ctx context.Context, nodeID string) error {
 	nm.rwmu.Lock()
 	defer nm.rwmu.Unlock()
 
-	nodeEntity, err := nm.nodes.Remove(ctx, nodeID)
+	// 从context中获取sessionID，用于区分不同sessionID下的节点
+	sessionID := consts.GetSessionIDFromCtx(ctx)
+	nodeKey := buildNodeKey(sessionID, nodeID)
+
+	nodeEntity, err := nm.nodes.Remove(ctx, nodeKey)
 
 	if err != nil || nodeEntity == nil {
 		return err
 	}
 
 	if result, ok := nodeEntity.Val().(*entity.Node); ok {
-		nm.nameToID.Remove(result.NodeName)
+		nameKey := buildNameKey(sessionID, result.NodeName)
+		nm.nameToID.Remove(nameKey)
 	}
 
-	g.Log().Infof(ctx, "节点已移除: node_id=%s", nodeID)
+	g.Log().Infof(ctx, "节点已移除: session_id=%s, node_id=%s", sessionID, nodeID)
 	return nil
 }
 
 // GetNode 根据节点ID获取节点信息
 //
 // 业务逻辑：提供节点查询接口，允许调用方根据节点ID查询节点信息，用于验证节点是否存在、
-// 获取节点详细信息、检查节点在线状态等场景。
+// 获取节点详细信息、检查节点在线状态等场景。根据context中的sessionID查询对应会话下的节点。
 //
-// 实现方式：使用读锁保护并发访问，从内存缓存中查询节点，如果存在则进行类型断言并返回，
-// 如果不存在或类型不匹配则返回false，不会删除节点数据。
+// 实现方式：使用读锁保护并发访问，从context中获取sessionID，构建"sessionID:nodeID"格式的key查询节点，
+// 如果存在则进行类型断言并返回，如果不存在或类型不匹配则返回false，不会删除节点数据。
 //
 // 注意事项：
 //   - 此方法不会删除节点，节点仍然保留在缓存中
 //   - 使用读锁，不会阻塞其他读操作，但会阻塞写操作
 //   - 如果节点已过期，会返回false
 //   - 类型断言失败时返回false，不会panic
+//   - 只返回当前sessionID下的节点，不同sessionID下的相同nodeID被视为不同节点
+//   - context中必须包含sessionID（通过consts.CtxKeySessionID），如果不存在则使用空字符串（向后兼容）
 //
 // 相关代码：
 //   - internal/logic/node/node.go - 节点相关的业务逻辑调用此方法查询节点
@@ -195,34 +249,41 @@ func (nm *NodeManager) GetNode(ctx context.Context, nodeID string) (*entity.Node
 	nm.rwmu.RLock()
 	defer nm.rwmu.RUnlock()
 
-	nodeEntity, err := nm.nodes.Get(ctx, nodeID)
+	// 从context中获取sessionID，用于区分不同sessionID下的节点
+	sessionID := consts.GetSessionIDFromCtx(ctx)
+	nodeKey := buildNodeKey(sessionID, nodeID)
+
+	nodeEntity, err := nm.nodes.Get(ctx, nodeKey)
 
 	if err != nil || nodeEntity == nil {
 		return nil, false
 	}
 
 	if node, ok := nodeEntity.Val().(*entity.Node); ok {
-		g.Log().Infof(ctx, "从内存获取节点信息成功: node_id=%s", nodeID)
+		g.Log().Infof(ctx, "从内存获取节点信息成功: session_id=%s, node_id=%s", sessionID, nodeID)
 		return node, true
 	}
 
-	g.Log().Infof(ctx, "从内存获取节点信息失败: node_id=%s", nodeID)
+	g.Log().Infof(ctx, "从内存获取节点信息失败: session_id=%s, node_id=%s", sessionID, nodeID)
 	return nil, false
 }
 
 // GetNodeByName 根据节点名称获取节点信息
 //
 // 业务逻辑：提供通过节点名称查询节点的便捷接口，允许调用方使用更友好的节点名称而非节点ID，
-// 提升用户体验，支持节点名称到节点ID的快速映射查询。
+// 提升用户体验，支持节点名称到节点ID的快速映射查询。根据context中的sessionID查询对应会话下的节点。
 //
-// 实现方式：使用读锁保护并发访问，先从节点名称映射表（nameToID）中查找节点ID，
-// 如果找到则进行类型转换，然后调用GetNode()方法获取节点信息。
+// 实现方式：使用读锁保护并发访问，从context中获取sessionID，构建"sessionID:nodeName"格式的key，
+// 从节点名称映射表（nameToID）中查找对应的"sessionID:nodeID"格式的节点key，
+// 如果找到则从nodes缓存中获取节点信息并返回。
 //
 // 注意事项：
-//   - 节点名称到节点ID的映射是一对一关系，如果多个节点使用相同名称，只有最后一个会被映射
+//   - 节点名称到节点ID的映射按sessionID区分，不同sessionID下的相同nodeName映射到不同的nodeID
 //   - 如果节点名称不存在或类型转换失败，会返回false
 //   - 使用读锁，不会阻塞其他读操作，但会阻塞写操作
 //   - 此方法依赖于nameToID映射表，如果映射表未更新，可能返回错误结果
+//   - 只返回当前sessionID下的节点，不同sessionID下的相同nodeName被视为不同节点
+//   - context中必须包含sessionID（通过consts.CtxKeySessionID），如果不存在则使用空字符串（向后兼容）
 //
 // 相关代码：
 //   - internal/logic/node/node.go - 节点相关的业务逻辑调用此方法通过名称查询节点
@@ -235,36 +296,58 @@ func (nm *NodeManager) GetNode(ctx context.Context, nodeID string) (*entity.Node
 //   - *entity.Node: 节点实体对象（如果存在）
 //   - bool: 是否存在标志（true 表示存在，false 表示不存在）
 func (nm *NodeManager) GetNodeByName(ctx context.Context, nodeName string) (*entity.Node, bool) {
-	// 从内存映射中获取节点ID列表
+	// 从context中获取sessionID，用于区分不同sessionID下的节点
+	sessionID := consts.GetSessionIDFromCtx(ctx)
+	nameKey := buildNameKey(sessionID, nodeName)
+
+	// 从内存映射中获取节点key
 	nm.rwmu.RLock()
-	idEntity := nm.nameToID.Get(nodeName)
+	nodeKeyEntity := nm.nameToID.Get(nameKey)
 	nm.rwmu.RUnlock()
 
-	// 将 idEntity 类型转换成 string
-	id, ok := idEntity.(string)
+	// 将 nodeKeyEntity 类型转换成 string
+	nodeKey, ok := nodeKeyEntity.(string)
 
 	if !ok {
-		g.Log().Warningf(ctx, "从内存获取节点信息失败: node_name=%s", nodeName)
+		g.Log().Warningf(ctx, "从内存获取节点信息失败: session_id=%s, node_name=%s", sessionID, nodeName)
 		return nil, false
 	}
 
-	g.Log().Infof(ctx, "从内存获取节点信息: node_name=%s, node_id=%s", nodeName, id)
-	return nm.GetNode(ctx, id)
+	// 从nodes缓存中获取节点
+	nm.rwmu.RLock()
+	nodeEntity, err := nm.nodes.Get(ctx, nodeKey)
+	nm.rwmu.RUnlock()
+
+	if err != nil || nodeEntity == nil {
+		g.Log().Warningf(ctx, "从内存获取节点信息失败: session_id=%s, node_name=%s, node_key=%s", sessionID, nodeName, nodeKey)
+		return nil, false
+	}
+
+	if node, ok := nodeEntity.Val().(*entity.Node); ok {
+		g.Log().Infof(ctx, "从内存获取节点信息成功: session_id=%s, node_name=%s, node_id=%s", sessionID, nodeName, node.NodeID)
+		return node, true
+	}
+
+	g.Log().Warningf(ctx, "从内存获取节点信息失败: session_id=%s, node_name=%s, node_key=%s", sessionID, nodeName, nodeKey)
+	return nil, false
 }
 
 // getAllNodeIDs 从内存获取所有有效的节点ID（内部方法）
 //
 // 业务逻辑：获取系统中所有在线节点的ID列表，用于批量操作、统计和分页查询等场景，
-// 仅返回未过期的节点ID，确保返回的节点都是有效的。
+// 仅返回未过期的节点ID，确保返回的节点都是有效的。根据context中的sessionID过滤节点。
 //
-// 实现方式：使用写锁保护并发访问（因为Keys()方法可能需要写操作），从内存缓存中获取所有key，
-// 遍历key列表，将string类型的key转换为节点ID，过滤掉非string类型的key。
+// 实现方式：使用写锁保护并发访问（因为Keys()方法可能需要写操作），从context中获取sessionID，
+// 从内存缓存中获取所有key，遍历key列表，如果sessionID为空则返回所有不包含分隔符的key（向后兼容），
+// 如果sessionID不为空则只返回以"sessionID:"开头的key对应的nodeID部分。
 //
 // 注意事项：
 //   - 此方法是内部方法，不对外暴露
 //   - 使用写锁，会阻塞其他读写操作
 //   - 只返回有效的节点ID，已过期的节点不会包含在结果中
 //   - 如果获取keys失败，返回nil
+//   - 如果sessionID为空，返回所有旧格式的节点ID（向后兼容）
+//   - 如果sessionID不为空，只返回当前sessionID下的节点ID
 //
 // 相关代码：
 //   - GetAllNodeByPage() - 分页查询节点时调用此方法获取所有节点ID
@@ -272,7 +355,9 @@ func (nm *NodeManager) GetNodeByName(ctx context.Context, nodeName string) (*ent
 // Returns:
 //   - []string: 节点ID列表
 func (nm *NodeManager) getAllNodeIDs(ctx context.Context) []string {
-	g.Log().Infof(ctx, "从内存获取所有有效的节点ID")
+	// 从context中获取sessionID，用于过滤当前sessionID下的节点
+	sessionID := consts.GetSessionIDFromCtx(ctx)
+	g.Log().Infof(ctx, "从内存获取所有有效的节点ID: session_id=%s", sessionID)
 
 	nm.rwmu.Lock()
 	defer nm.rwmu.Unlock()
@@ -283,9 +368,21 @@ func (nm *NodeManager) getAllNodeIDs(ctx context.Context) []string {
 	}
 
 	nodeIDs := make([]string, 0, len(keys))
+	prefix := sessionID + nodeKeySeparator
+	
 	for _, key := range keys {
-		if nodeID, ok := key.(string); ok {
-			nodeIDs = append(nodeIDs, nodeID)
+		if nodeKey, ok := key.(string); ok {
+			if sessionID == "" {
+				// 向后兼容：如果key不包含分隔符，直接使用；如果包含分隔符，跳过（旧格式）
+				if !strings.Contains(nodeKey, nodeKeySeparator) {
+					nodeIDs = append(nodeIDs, nodeKey)
+				}
+			} else {
+				// 只返回当前sessionID下的节点
+				if strings.HasPrefix(nodeKey, prefix) {
+					nodeIDs = append(nodeIDs, nodeKey[len(prefix):])
+				}
+			}
 		}
 	}
 
@@ -295,16 +392,19 @@ func (nm *NodeManager) getAllNodeIDs(ctx context.Context) []string {
 // GetAllNodes 获取所有节点的列表
 //
 // 业务逻辑：获取系统中所有在线节点的完整信息列表，用于节点管理界面、统计报表、
-// 批量操作等场景，提供系统中所有节点的全局视图。
+// 批量操作等场景，提供系统中所有节点的全局视图。根据context中的sessionID过滤节点。
 //
-// 实现方式：使用写锁保护并发访问，从内存缓存中获取所有值（Values），遍历值列表，
-// 将*entity.Node类型的值添加到结果切片中，过滤掉类型不匹配的值。
+// 实现方式：使用写锁保护并发访问，从context中获取sessionID，从内存缓存中获取所有key，
+// 遍历key列表，如果sessionID为空则返回所有不包含分隔符的key对应的节点（向后兼容），
+// 如果sessionID不为空则只返回以"sessionID:"开头的key对应的节点。
 //
 // 注意事项：
 //   - 只返回有效的节点，已过期的节点不会包含在结果中
 //   - 使用写锁，会阻塞其他读写操作
-//   - 如果获取values失败，返回nil
+//   - 如果获取keys失败，返回nil
 //   - 结果切片可能为空（如果没有节点）
+//   - 如果sessionID为空，返回所有旧格式的节点（向后兼容）
+//   - 如果sessionID不为空，只返回当前sessionID下的节点
 //
 // 相关代码：
 //   - internal/logic/node/node.go - 节点列表查询逻辑调用此方法
@@ -313,24 +413,45 @@ func (nm *NodeManager) getAllNodeIDs(ctx context.Context) []string {
 // Returns:
 //   - []*entity.Node: 包含所有节点实体的切片
 func (nm *NodeManager) GetAllNodes(ctx context.Context) []*entity.Node {
+	// 从context中获取sessionID，用于过滤当前sessionID下的节点
+	sessionID := consts.GetSessionIDFromCtx(ctx)
+
 	nm.rwmu.Lock()
 	defer nm.rwmu.Unlock()
 
-	values, err := nm.nodes.Values(ctx)
-
-	if err != nil || values == nil {
+	keys, err := nm.nodes.Keys(ctx)
+	if err != nil || keys == nil {
 		return nil
 	}
 
-	var nodes []*entity.Node = make([]*entity.Node, 0, len(values))
+	var nodes []*entity.Node = make([]*entity.Node, 0, len(keys))
+	prefix := sessionID + nodeKeySeparator
 
-	for _, value := range values {
-		if node, ok := value.(*entity.Node); ok {
-			nodes = append(nodes, node)
+	for _, key := range keys {
+		if nodeKey, ok := key.(string); ok {
+			if sessionID == "" {
+				// 向后兼容：如果key不包含分隔符，直接使用；如果包含分隔符，跳过（旧格式）
+				if !strings.Contains(nodeKey, nodeKeySeparator) {
+					if nodeEntity, err := nm.nodes.Get(ctx, nodeKey); err == nil && nodeEntity != nil {
+						if node, ok := nodeEntity.Val().(*entity.Node); ok {
+							nodes = append(nodes, node)
+						}
+					}
+				}
+			} else {
+				// 只返回当前sessionID下的节点
+				if strings.HasPrefix(nodeKey, prefix) {
+					if nodeEntity, err := nm.nodes.Get(ctx, nodeKey); err == nil && nodeEntity != nil {
+						if node, ok := nodeEntity.Val().(*entity.Node); ok {
+							nodes = append(nodes, node)
+						}
+					}
+				}
+			}
 		}
 	}
 
-	g.Log().Infof(ctx, "从内存获取所有节点信息成功: total=%d", len(nodes))
+	g.Log().Infof(ctx, "从内存获取所有节点信息成功: session_id=%s, total=%d", sessionID, len(nodes))
 	return nodes
 }
 
@@ -429,16 +550,18 @@ func (nm *NodeManager) IsNodeOnline(ctx context.Context, nodeID string) bool {
 // UpdateNodeTTL 更新节点的过期时间
 //
 // 业务逻辑：当节点发送心跳消息时调用此方法，延长节点在内存中的过期时间，保持节点在线状态，
-// 实现节点的存活检测机制，自动清理长时间未发送心跳的离线节点。
+// 实现节点的存活检测机制，自动清理长时间未发送心跳的离线节点。根据context中的sessionID更新对应会话下的节点。
 //
-// 实现方式：使用写锁保护并发访问，先检查节点是否存在，如果存在则调用UpdateExpire()方法
-// 更新节点的过期时间为30分钟，如果节点不存在则返回错误。
+// 实现方式：使用写锁保护并发访问，从context中获取sessionID，构建"sessionID:nodeID"格式的key，
+// 先检查节点是否存在，如果存在则调用UpdateExpire()方法更新节点的过期时间为30分钟，如果节点不存在则返回错误。
 //
 // 注意事项：
 //   - 节点需要定期发送心跳（建议间隔小于30分钟），否则会被视为离线并自动清理
 //   - 如果节点不存在，会返回错误
 //   - 使用写锁，会阻塞其他读写操作
 //   - TTL更新为30分钟，从当前时间开始计算
+//   - 只更新当前sessionID下的节点，不同sessionID下的相同nodeID被视为不同节点
+//   - context中必须包含sessionID（通过consts.CtxKeySessionID），如果不存在则使用空字符串（向后兼容）
 //
 // 相关代码：
 //   - internal/websocket/server.go - WebSocket服务器处理节点心跳消息时调用此方法
@@ -450,12 +573,16 @@ func (nm *NodeManager) UpdateNodeTTL(ctx context.Context, nodeID string) error {
 	nm.rwmu.Lock()
 	defer nm.rwmu.Unlock()
 
-	if _, err := nm.nodes.Get(ctx, nodeID); err != nil {
+	// 从context中获取sessionID，用于区分不同sessionID下的节点
+	sessionID := consts.GetSessionIDFromCtx(ctx)
+	nodeKey := buildNodeKey(sessionID, nodeID)
+
+	if _, err := nm.nodes.Get(ctx, nodeKey); err != nil {
 		return err
 	}
 
-	nm.nodes.UpdateExpire(ctx, nodeID, nodeDefaultTTL)
+	nm.nodes.UpdateExpire(ctx, nodeKey, nodeDefaultTTL)
 
-	g.Log().Infof(ctx, "节点TTL已更新: node_id=%s", nodeID)
+	g.Log().Infof(ctx, "节点TTL已更新: session_id=%s, node_id=%s", sessionID, nodeID)
 	return nil
 }
