@@ -101,7 +101,6 @@ var (
 				// 注意事项：此接口用于测试和健康检查，不需要JWT认证
 				group.Bind(
 					hello.NewV1(),
-					mcp.NewV1(), // MCP服务接口，无需认证即可访问
 				)
 				// 业务逻辑：添加JWT认证中间件，保护后续注册的API接口，确保只有授权用户能访问
 				// 实现方式：使用Middleware方法注册JwtAuth中间件
@@ -115,6 +114,7 @@ var (
 				// 实现方式：使用Bind方法批量注册控制器，每个控制器提供一组相关的API接口
 				// 注意事项：控制器注册顺序不影响路由匹配，但建议按功能模块组织
 				group.Bind(
+					mcp.NewV1(),         // MCP服务API：提供MCP JSON-RPC协议支持，需要JWT认证
 					node.NewV1(),        // 节点管理API：提供节点列表、创建、删除等操作
 					instruction.NewV1(), // 指令API：提供指令执行相关操作
 					cdp.NewV1(),         // CDP命令API：提供Chrome DevTools Protocol命令执行操作
