@@ -27,7 +27,14 @@ jwt:
   # JWT会话token，用于HTTP请求认证
   # 客户端需要在请求header中包含此token（支持Authorization、X-Auth-Token或Token header）
   # 如果为空，则跳过认证（仅用于开发环境）
-  token: "node_token_qwer2wsx"
+  # 节点Token配置，key为token值，value为对应的会话ID
+  # 所有通过WebSocket登录的节点必须使用此处配置的token才能通过认证
+  # 格式：token值作为key，会话ID作为value
+  node_tokens:
+    rjxu1QtB8zN-WmeIHFEvmTAMmCyyseStWUPrMzgk: "session_001" # 示例token和会话ID
+    # 可以添加更多token配置，例如：
+    # node_token_abc123: "session_002"
+    # node_token_xyz789: "session_003"
 
 http:
   proxy_host: "http://127.0.0.1:54345" # 本地代理

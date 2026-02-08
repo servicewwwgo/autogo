@@ -30,6 +30,7 @@ import (
 	"github.com/gogf/gf/v2/net/ghttp"
 	"github.com/gorilla/websocket"
 
+	"autogo/internal/auth"
 	"autogo/internal/consts"
 	"autogo/internal/manager"
 	"autogo/internal/model/entity"
@@ -574,22 +575,25 @@ func (c *Client) handleMessage(ctx context.Context, message []byte) {
 	}
 }
 
+
 // handleLoginMessage 处理登录消息
 //
 // 业务逻辑：处理浏览器节点的登录请求，验证节点信息并将节点注册到系统中，
 // 建立节点ID与WebSocket连接的映射关系，回复登录成功或失败消息，完成节点的身份认证和连接建立。
 //
-// 实现方式：解析登录消息为 WSLoginRequest 结构体，创建节点实体并添加到节点管理器，
-// 调用 registerClient 注册客户端连接（此时会设置 client.nodeID），构建并发送登录响应消息。
+// 实现方式：解析登录消息为 WSLoginRequest 结构体，调用validateNodeToken验证Token有效性，
+// 验证通过后创建节点实体并添加到节点管理器，调用 registerClient 注册客户端连接（此时会设置 client.nodeID），构建并发送登录响应消息。
 //
 // 注意事项：
-//   - 当前未实现节点Token验证，生产环境需要添加Token验证逻辑
+//   - 节点Token必须来自配置文件jwt.node_tokens，未配置或Token不匹配时拒绝登录
+//   - Token验证失败时会发送登录失败响应，但此时 nodeID 还未设置，使用临时方式发送
 //   - 添加节点失败时会发送登录失败响应，但此时 nodeID 还未设置，使用临时方式发送
 //   - 注册客户端时会关闭旧连接（如果存在），支持节点重连场景
 //   - 登录成功后，client.nodeID 会被设置，后续可以正常注销
 //   - 发送登录响应失败时只记录日志，不抛出panic
 //
 // 相关代码：
+//   - auth.ValidateToken() 函数 - 验证节点Token有效性
 //   - registerClient() 方法 - 注册客户端连接
 //   - internal/manager/node_manager.go - AddNode() 方法添加节点
 //   - internal/model/entity/websocket.go - WSLoginRequest 和 WSLoginResponse 结构体
@@ -603,7 +607,32 @@ func (c *Client) handleLoginMessage(ctx context.Context, message []byte) {
 		return
 	}
 
-	// TODO: 节点Token验证（当前未实现，生产环境应该验证节点Token）
+	// 业务逻辑：验证节点Token是否在配置文件的允许列表中
+	// 实现方式：调用auth.ValidateToken函数，从jwt.node_tokens配置中读取允许的Token列表并验证
+	// 注意事项：Token验证失败时拒绝登录，发送失败响应并返回，不继续后续流程
+	sessionID, valid := auth.ValidateToken(ctx, loginMsg.Data.NodeToken)
+	if !valid {
+		// 构建并发送Token验证失败响应消息
+		response := entity.WSLoginResponse{
+			Type: consts.MsgTypeLogin,
+			Data: entity.LoginResponse{
+				Success: false,                    // 登录失败
+				Message: "登录失败: Token验证失败",        // 失败消息
+				Error:   "节点Token不在允许列表中，请检查配置文件", // 错误信息
+				NodeID:  loginMsg.Data.NodeID,     // 返回节点ID
+			},
+		}
+		// 尝试发送失败消息（此时nodeID还未设置，使用临时方式发送）
+		if data, err := json.Marshal(response); err == nil {
+			select {
+			case c.sendChan <- data:
+			default:
+				// 通道已满，记录警告
+				g.Log().Warningf(context.Background(), "发送Token验证失败消息时通道已满: node_id=%s", loginMsg.Data.NodeID)
+			}
+		}
+		return
+	}
 
 	// 创建节点实体对象
 	node := &entity.Node{
@@ -638,6 +667,12 @@ func (c *Client) handleLoginMessage(ctx context.Context, message []byte) {
 		return
 	}
 
+	// 业务逻辑：将sessionID存储到context中，供后续处理使用
+	// 实现方式：使用context.WithValue创建新的context，将sessionID存储到context中
+	// 注意事项：更新client.ctx以包含sessionID，后续所有使用此context的操作都可以获取sessionID
+	ctx = context.WithValue(ctx, consts.CtxKeySessionID, sessionID)
+	c.ctx = ctx
+
 	// 注册客户端连接（此时会设置client.nodeID）
 	c.server.registerClient(ctx, loginMsg.Data.NodeID, c)
 
@@ -657,7 +692,7 @@ func (c *Client) handleLoginMessage(ctx context.Context, message []byte) {
 		return
 	}
 
-	g.Log().Infof(ctx, "节点登录成功: node_id=%s, node_name=%s", loginMsg.Data.NodeID, loginMsg.Data.NodeName)
+	g.Log().Infof(ctx, "节点登录成功: node_id=%s, node_name=%s, session_id=%s", loginMsg.Data.NodeID, loginMsg.Data.NodeName, sessionID)
 }
 
 // handleHeartbeatMessage 处理心跳消息

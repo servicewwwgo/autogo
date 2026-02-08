@@ -17,6 +17,8 @@
 //   - internal/controller/*/*.go - 使用API路径常量定义路由
 package consts
 
+import "context"
+
 // WebSocket消息类型常量，用于标识WebSocket连接中传输的不同类型的消息
 //
 // 业务逻辑：定义WebSocket通信协议中的消息类型标识符，用于区分不同类型的消息，
@@ -102,3 +104,49 @@ const (
 	// 相关代码：internal/controller/log/log.go - 日志查询接口
 	APIPathLog = "/api/log"
 )
+
+// Context key类型，用于在context中存储值
+//
+// 业务逻辑：定义类型化的context key，用于在context中安全地存储和获取值，
+// 避免使用字符串key导致的key冲突问题，提供类型安全的context值访问机制。
+//
+// 实现方式：使用自定义类型作为context key，通过类型断言获取值
+//
+// 注意事项：
+//   - context key应该是未导出的类型，避免外部包直接访问
+//   - 使用类型化的key可以避免不同包之间的key冲突
+type ctxKey string
+
+const (
+	// CtxKeySessionID 是context中存储会话ID的key
+	// 相关代码：internal/websocket/server.go - handleLoginMessage() 函数存储sessionID
+	CtxKeySessionID ctxKey = "session_id"
+)
+
+// GetSessionIDFromCtx 从context中获取会话ID
+//
+// 业务逻辑：从context中提取存储的会话ID，供其他模块使用，实现会话信息的传递和共享。
+//
+// 实现方式：使用context.Value方法获取存储的值，并进行类型断言转换为字符串
+//
+// 注意事项：
+//   - 如果context中不存在sessionID，返回空字符串
+//   - 类型断言失败时返回空字符串，不会panic
+//
+// 相关代码：
+//   - internal/websocket/server.go - handleLoginMessage() 函数存储sessionID
+//
+// Args:
+//   - ctx: 上下文对象，可能包含sessionID
+//
+// Returns:
+//   - sessionID: 会话ID字符串，如果不存在则返回空字符串
+func GetSessionIDFromCtx(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	if sessionID, ok := ctx.Value(CtxKeySessionID).(string); ok {
+		return sessionID
+	}
+	return ""
+}

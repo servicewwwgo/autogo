@@ -18,49 +18,46 @@
 package middleware
 
 import (
+	"context"
+
 	"github.com/gogf/gf/v2/frame/g"
 	"github.com/gogf/gf/v2/net/ghttp"
+
+	"autogo/internal/auth"
+	"autogo/internal/consts"
 )
+
 
 // JwtAuth JWT认证中间件
 //
-// 业务逻辑：验证HTTP请求的header中是否包含有效的JWT token，确保只有授权用户才能访问API接口，
-// 保护系统资源免受未授权访问，实现基于token的身份认证机制。
+// 业务逻辑：验证HTTP请求的header中是否包含有效的节点token，确保只有授权用户才能访问API接口，
+// 保护系统资源免受未授权访问，实现基于token的身份认证机制，与WebSocket登录使用相同的认证方式。
 //
-// 实现方式：从配置文件中读取预期的JWT token，从请求header中提取客户端提供的token（支持多种header名称），
-// 比较两个token是否匹配，如果匹配则允许请求继续，否则返回401未授权错误。
+// 实现方式：从配置文件的jwt.node_tokens配置项中读取允许的token列表，从请求header中提取客户端提供的token
+// （支持多种header名称），验证token是否在允许列表中，如果验证通过则将对应的sessionID写入context并允许请求继续。
 //
 // 注意事项：
-//   - 如果配置文件中未设置JWT token（expectedToken为空），会跳过认证并允许请求继续（开发环境友好）
+//   - 使用与WebSocket登录相同的认证方式，从jwt.node_tokens配置中读取token列表
+//   - 如果配置文件中未配置任何token，会拒绝所有请求（生产环境必须配置）
 //   - 支持多种header名称：Authorization、X-Auth-Token、Token，按顺序尝试获取
 //   - 如果Authorization header使用Bearer格式（"Bearer <token>"），会自动提取token部分
-//   - token为空或与预期不匹配时，返回401未授权错误并终止请求处理
+//   - token为空或不在允许列表中时，返回401未授权错误并终止请求处理
+//   - 验证通过后会将sessionID写入context，后续处理可以通过consts.GetSessionIDFromCtx()获取
 //   - 验证通过后会调用r.Middleware.Next()继续处理请求
 //
 // 相关代码：
 //   - internal/cmd/cmd.go - 路由注册时使用此中间件进行认证
-//   - config.yaml - 配置文件中的jwt.token字段
+//   - internal/websocket/server.go - WebSocket登录使用相同的认证方式
+//   - internal/auth/auth.go - ValidateToken() 函数提供统一的token验证逻辑
+//   - config.yaml - jwt.node_tokens配置项
+//   - internal/consts/consts.go - GetSessionIDFromCtx() 函数获取sessionID
 //
 // Args:
 //   - r: HTTP请求对象，包含请求header和响应写入器
 func JwtAuth(r *ghttp.Request) {
 	ctx := r.Context()
 
-	// 业务逻辑：从配置文件中获取预期的JWT token，用于与客户端提供的token进行比较
-	// 实现方式：使用GoFrame配置管理器的MustGet方法，从jwt.token配置项中读取token值
-	// 注意事项：如果配置项不存在，返回空字符串，此时会跳过认证（开发环境）
-	expectedToken := g.Cfg().MustGet(ctx, "jwt.token", "").String()
-
-	// 业务逻辑：如果配置中没有设置token，跳过认证以支持开发环境快速开发
-	// 实现方式：检查expectedToken是否为空，如果为空则记录警告日志并继续处理请求
-	// 注意事项：生产环境应始终配置JWT token，避免跳过认证导致安全风险
-	if expectedToken == "" {
-		g.Log().Warning(ctx, "JWT token未配置，跳过认证")
-		r.Middleware.Next()
-		return
-	}
-
-	// 业务逻辑：从请求header中提取客户端提供的JWT token，支持多种header名称以提升兼容性
+	// 业务逻辑：从请求header中提取客户端提供的token，支持多种header名称以提升兼容性
 	// 实现方式：按优先级顺序尝试从Authorization、X-Auth-Token、Token三个header中获取token
 	// 注意事项：如果多个header都存在，优先使用Authorization header的值
 	token := r.Header.Get("Authorization")
@@ -84,23 +81,30 @@ func JwtAuth(r *ghttp.Request) {
 	// 实现方式：检查token是否为空，如果为空则返回401未授权错误并终止请求
 	// 注意事项：空token表示客户端未提供认证信息，必须拒绝请求
 	if token == "" {
-		g.Log().Warning(ctx, "请求缺少JWT token")
+		g.Log().Warning(ctx, "请求缺少token")
 		r.Response.WriteStatus(401, "Unauthorized: Missing token")
 		return
 	}
 
-	// 业务逻辑：验证客户端提供的token是否与配置的预期token匹配，确保只有授权客户端能访问
-	// 实现方式：比较客户端token和预期token是否完全相等，如果不匹配则返回401未授权错误
-	// 注意事项：token必须完全匹配，不支持部分匹配或签名验证（简化版JWT认证）
-	if token != expectedToken {
-		g.Log().Warningf(ctx, "JWT token验证失败，期望: %s, 实际: %s", expectedToken, token)
+	// 业务逻辑：验证客户端提供的token是否在配置的允许列表中，确保只有授权客户端能访问
+	// 实现方式：调用auth.ValidateToken函数，从jwt.node_tokens配置中读取允许的token列表并验证
+	// 注意事项：token必须完全匹配，区分大小写，验证失败时拒绝请求
+	sessionID, valid := auth.ValidateToken(ctx, token)
+	if !valid {
+		g.Log().Warningf(ctx, "Token验证失败: token不在允许列表中")
 		r.Response.WriteStatus(401, "Unauthorized: Invalid token")
 		return
 	}
 
+	// 业务逻辑：token验证通过，将sessionID存储到context中，供后续处理使用
+	// 实现方式：使用context.WithValue创建新的context，将sessionID存储到context中，并更新请求的context
+	// 注意事项：后续所有使用此context的操作都可以通过consts.GetSessionIDFromCtx()获取sessionID
+	ctx = context.WithValue(ctx, consts.CtxKeySessionID, sessionID)
+	r.SetCtx(ctx)
+
 	// 业务逻辑：token验证通过，允许请求继续处理，调用下一个中间件或路由处理器
 	// 实现方式：记录调试日志并调用r.Middleware.Next()继续请求处理链
 	// 注意事项：只有token验证通过才会执行到此，后续的中间件和路由处理器可以安全地处理请求
-	g.Log().Debug(ctx, "JWT token验证通过")
+	g.Log().Debugf(ctx, "Token验证通过: session_id=%s", sessionID)
 	r.Middleware.Next()
 }
