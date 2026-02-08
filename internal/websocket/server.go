@@ -728,7 +728,8 @@ func (c *Client) handleHeartbeatMessage(ctx context.Context, message []byte) {
 	}
 
 	// 更新节点的TTL，延长节点在内存中的过期时间
-	c.server.nodeManager.UpdateNodeTTL(ctx, c.nodeID)
+	// 使用 c.ctx 而不是传入的 ctx，因为 c.ctx 包含 sessionID（在登录时设置）
+	c.server.nodeManager.UpdateNodeTTL(c.ctx, c.nodeID)
 
 	// 构建并发送心跳响应消息
 	response := entity.WSHeartbeatResponse{
