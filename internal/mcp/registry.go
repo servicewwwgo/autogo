@@ -719,6 +719,83 @@ func (r *ToolRegistry) RegisterLogTools(ctx context.Context) error {
 	}
 
 	r.RegisterTool(toolName, tool, handler)
-	g.Log().Info(ctx, fmt.Sprintf("已注册日志管理工具: %s", toolName))
+
+	// 注册开启/关闭节点日志输出工具
+	toolName2 := "autogo.log.enable"
+	tool2 := Tool{
+		Name:        toolName2,
+		Description: "开启或关闭指定节点的日志输出。控制节点是否向服务器发送日志消息，用于动态控制日志传输，减少不必要的网络流量。",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"node_id": map[string]interface{}{
+					"type":        "string",
+					"description": "节点ID，用于指定要控制的节点",
+				},
+				"enable": map[string]interface{}{
+					"type":        "boolean",
+					"description": "是否开启日志输出，true表示开启，false表示关闭",
+				},
+			},
+			"required": []string{"node_id", "enable"},
+		},
+	}
+
+	handler2 := func(ctx context.Context, params *CallToolParams) (*CallToolResult, error) {
+		if params.Arguments == nil {
+			return &CallToolResult{
+				Content: []ContentItem{
+					{Type: "text", Text: "错误: arguments 参数不能为空"},
+				},
+				IsError: true,
+			}, fmt.Errorf("arguments 参数不能为空")
+		}
+
+		nodeID, ok := params.Arguments["node_id"].(string)
+		if !ok || nodeID == "" {
+			return &CallToolResult{
+				Content: []ContentItem{
+					{Type: "text", Text: "错误: node_id 参数必须是非空字符串"},
+				},
+				IsError: true,
+			}, fmt.Errorf("node_id 参数必须是非空字符串")
+		}
+
+		enable, ok := params.Arguments["enable"].(bool)
+		if !ok {
+			return &CallToolResult{
+				Content: []ContentItem{
+					{Type: "text", Text: "错误: enable 参数必须是布尔值"},
+				},
+				IsError: true,
+			}, fmt.Errorf("enable 参数必须是布尔值")
+		}
+
+		logLogic := log.New()
+		result, err := logLogic.LogEnable(ctx, &v1log.LogEnableReq{
+			NodeID: nodeID,
+			Enable: enable,
+		})
+
+		if err != nil {
+			return &CallToolResult{
+				Content: []ContentItem{
+					{Type: "text", Text: fmt.Sprintf("开启/关闭节点日志输出失败: %v", err)},
+				},
+				IsError: true,
+			}, err
+		}
+
+		resultJSON, _ := json.MarshalIndent(result, "", "  ")
+		return &CallToolResult{
+			Content: []ContentItem{
+				{Type: "text", Text: string(resultJSON)},
+			},
+			IsError: false,
+		}, nil
+	}
+
+	r.RegisterTool(toolName2, tool2, handler2)
+	g.Log().Info(ctx, fmt.Sprintf("已注册日志管理工具: %s, %s", toolName, toolName2))
 	return nil
 }

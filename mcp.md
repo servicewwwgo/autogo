@@ -22,6 +22,7 @@ AutoGo MCP (Model Context Protocol) 服务提供了基于 JSON-RPC 2.0 协议的
 - 执行 Chrome DevTools Protocol (CDP) 命令
 - 在浏览器环境中执行 HTTP 请求
 - 查询节点日志
+- 控制节点日志输出
 
 MCP 协议版本：`2024-11-05`
 
@@ -679,6 +680,69 @@ AutoGo MCP 服务实现了标准的 MCP 协议，支持以下 JSON-RPC 方法：
 }
 ```
 
+#### autogo.log.enable
+
+开启或关闭指定节点的日志输出。控制节点是否向服务器发送日志消息，用于动态控制日志传输，减少不必要的网络流量。
+
+**参数：**
+- `node_id` (string, 必需): 节点ID，用于指定要控制的节点
+- `enable` (boolean, 必需): 是否开启日志输出，`true` 表示开启，`false` 表示关闭
+
+**示例 - 开启日志输出：**
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 8,
+  "method": "tools/call",
+  "params": {
+    "name": "autogo.log.enable",
+    "arguments": {
+      "node_id": "node_123",
+      "enable": true
+    }
+  }
+}
+```
+
+**示例 - 关闭日志输出：**
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 9,
+  "method": "tools/call",
+  "params": {
+    "name": "autogo.log.enable",
+    "arguments": {
+      "node_id": "node_123",
+      "enable": false
+    }
+  }
+}
+```
+
+**响应示例：**
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 8,
+  "result": {
+    "content": [
+      {
+        "type": "text",
+        "text": "{\n  \"message\": \"日志输出已开启\"\n}"
+      }
+    ],
+    "isError": false
+  }
+}
+```
+
+**注意事项：**
+- 节点必须在线，否则会返回错误
+- 消息通过 WebSocket 异步发送，客户端收到后会立即生效
+- 关闭日志输出可以减少网络流量，提高系统性能
+- 开启日志输出后，节点会开始向服务器发送日志消息，可以通过 `autogo.log.list` 查询日志
+
 ## 使用示例
 
 ### 完整工作流示例
@@ -1075,6 +1139,10 @@ A: 在 `manifest/config/config.yaml` 中修改 `server.address` 配置：
 server:
   address: ":8080"  # 修改为您想要的端口
 ```
+
+### Q9: 如何控制节点的日志输出？
+
+A: 使用 `autogo.log.enable` 工具可以动态控制节点的日志输出。设置 `enable: true` 开启日志输出，设置 `enable: false` 关闭日志输出。关闭日志输出可以减少网络流量，提高系统性能。节点必须在线才能控制日志输出。
 
 ## 更多资源
 
