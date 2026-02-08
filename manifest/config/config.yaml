@@ -31,7 +31,7 @@ jwt:
   # 所有通过WebSocket登录的节点必须使用此处配置的token才能通过认证
   # 格式：token值作为key，会话ID作为value
   node_tokens:
-    rjxu1QtB8zN-WmeIHFEvmTAMmCyyseStWUPrMzgk: "session_001" # 示例token和会话ID
+    rjxu1QtB8z_N-WmeIHFEvmTAMmCyyseStW_UPrMzgk: "session_001" # 示例token和会话ID
     # 可以添加更多token配置，例如：
     # node_token_abc123: "session_002"
     # node_token_xyz789: "session_003"

@@ -31,6 +31,7 @@ import (
 	"autogo/internal/controller/http"
 	"autogo/internal/controller/instruction"
 	"autogo/internal/controller/log"
+	"autogo/internal/controller/mcp"
 	"autogo/internal/controller/node"
 	"autogo/internal/middleware"
 	"autogo/internal/service"
@@ -100,6 +101,7 @@ var (
 				// 注意事项：此接口用于测试和健康检查，不需要JWT认证
 				group.Bind(
 					hello.NewV1(),
+					mcp.NewV1(), // MCP服务接口，无需认证即可访问
 				)
 				// 业务逻辑：添加JWT认证中间件，保护后续注册的API接口，确保只有授权用户能访问
 				// 实现方式：使用Middleware方法注册JwtAuth中间件
