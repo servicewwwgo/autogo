@@ -89,7 +89,7 @@ func NewInstructionResultManager() *InstructionResultManager {
 	return &InstructionResultManager{
 		results:    gcache.New(),
 		waiters:    make(map[string]chan *entity.InstructionResult),
-		defaultTTL: 15 * time.Minute,
+		defaultTTL: 5 * time.Minute,
 	}
 }
 

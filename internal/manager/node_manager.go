@@ -36,7 +36,7 @@ import (
 
 const (
 	// nodeDefaultTTL 是节点的默认过期时间（30分钟）
-	nodeDefaultTTL = 30 * time.Minute
+	nodeDefaultTTL = 10 * time.Minute
 	// nodeKeySeparator 是节点key中sessionID和nodeID/nodeName之间的分隔符
 	nodeKeySeparator = ":"
 )
@@ -207,16 +207,36 @@ func (nm *NodeManager) RemoveNode(ctx context.Context, nodeID string) error {
 	nodeEntity, err := nm.nodes.Remove(ctx, nodeKey)
 
 	if err != nil || nodeEntity == nil {
+		// 节点可能已因 TTL 从缓存过期，仍须清理 nameToID 中指向该 nodeKey 的陈旧条目，避免 nameToID 无限增长
+		nm.removeNameToIDByNodeKey(nodeKey)
 		return err
 	}
 
 	if result, ok := nodeEntity.Val().(*entity.Node); ok {
 		nameKey := buildNameKey(sessionID, result.NodeName)
 		nm.nameToID.Remove(nameKey)
+	} else {
+		nm.removeNameToIDByNodeKey(nodeKey)
 	}
 
 	g.Log().Infof(ctx, "节点已移除: session_id=%s, node_id=%s", sessionID, nodeID)
 	return nil
+}
+
+// removeNameToIDByNodeKey 从 nameToID 中移除所有 value 等于 nodeKey 的条目（调用方需已持有写锁）
+func (nm *NodeManager) removeNameToIDByNodeKey(nodeKey string) {
+	var toRemove []interface{}
+	nm.nameToID.Iterator(func(k, v interface{}) bool {
+		if v != nil {
+			if keyStr, ok := v.(string); ok && keyStr == nodeKey {
+				toRemove = append(toRemove, k)
+			}
+		}
+		return true
+	})
+	for _, k := range toRemove {
+		nm.nameToID.Remove(k)
+	}
 }
 
 // GetNode 根据节点ID获取节点信息
@@ -369,7 +389,7 @@ func (nm *NodeManager) getAllNodeIDs(ctx context.Context) []string {
 
 	nodeIDs := make([]string, 0, len(keys))
 	prefix := sessionID + nodeKeySeparator
-	
+
 	for _, key := range keys {
 		if nodeKey, ok := key.(string); ok {
 			if sessionID == "" {

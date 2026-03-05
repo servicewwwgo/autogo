@@ -85,7 +85,7 @@ func NewHttpResultManager() *HttpResultManager {
 	return &HttpResultManager{
 		results:    gcache.New(),
 		waiters:    make(map[string]chan *entity.HttpResult),
-		defaultTTL: 15 * time.Minute,
+		defaultTTL: 5 * time.Minute,
 	}
 }
 

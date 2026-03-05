@@ -85,7 +85,7 @@ func NewCDPResultManager() *CDPResultManager {
 	return &CDPResultManager{
 		results:    gcache.New(),
 		waiters:    make(map[string]chan *entity.CDPResult),
-		defaultTTL: 15 * time.Minute,
+		defaultTTL: 5 * time.Minute,
 	}
 }
 

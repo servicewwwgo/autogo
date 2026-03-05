@@ -133,6 +133,15 @@ var (
 			// 实现方式：调用s.Run()方法启动服务器，该方法会阻塞当前goroutine
 			// 注意事项：服务器启动后会一直运行，直到收到关闭信号（如Ctrl+C）或调用关闭方法
 			s.Run()
+
+			// 服务关闭后释放各管理器与 WebSocket 资源，避免 goroutine/通道/连接泄漏
+			cleanupCtx := context.Background()
+			service.GetCDPResultManager().Cleanup(cleanupCtx)
+			service.GetHttpResultManager().Cleanup(cleanupCtx)
+			service.GetInstructionResultManager().Cleanup(cleanupCtx)
+			wsServer.Cleanup(cleanupCtx)
+			g.Log().Info(ctx, "所有管理器与 WebSocket 已清理")
+
 			return nil
 		},
 	}

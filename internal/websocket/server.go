@@ -109,6 +109,8 @@ type Client struct {
 	// sendChan 是发送消息通道，用于异步发送消息到客户端
 	// 通道容量为256，用于缓冲待发送的消息
 	sendChan chan []byte
+	// closeOnce 保证 close 只执行一次，避免 Cleanup 与 readPump defer 重复关闭导致 panic
+	closeOnce sync.Once
 }
 
 // NewWebSocketServer 创建并返回一个新的WebSocket服务器实例
@@ -278,9 +280,25 @@ func (ws *WebSocketServer) unregisterClient(ctx context.Context, nodeID string) 
 		// 从节点管理器中移除节点
 		ws.nodeManager.RemoveNode(ctx, nodeID)
 
-		// 创建取消通道，用于取消清理任务
+		// 创建取消通道，用于取消延迟清理任务（节点重连时会 close 以取消）
 		cancelChan := make(chan struct{})
 		ws.pendingCleanups[nodeID] = cancelChan
+
+		// 启动延迟清理：5 分钟后从 pendingCleanups 移除，避免长期泄漏；若节点重连则 registerClient 会 close(cancelChan) 使本协程提前退出
+		go func(nid string, cancelCh chan struct{}) {
+			select {
+			case <-cancelCh:
+				// 节点已重连，registerClient 已从 pendingCleanups 删除并关闭通道，无需再操作
+				return
+			case <-time.After(5 * time.Minute):
+				ws.mu.Lock()
+				if _, exists := ws.pendingCleanups[nid]; exists {
+					delete(ws.pendingCleanups, nid)
+					g.Log().Infof(context.Background(), "pendingCleanups 延迟清理: node_id=%s", nid)
+				}
+				ws.mu.Unlock()
+			}
+		}(nodeID, cancelChan)
 
 		g.Log().Infof(ctx, "客户端已注销: node_id=%s, remaining_clients=%d", nodeID, len(ws.clients))
 	} else {
@@ -574,7 +592,6 @@ func (c *Client) handleMessage(ctx context.Context, message []byte) {
 		g.Log().Warningf(ctx, "未知消息类型: %s", msg.Type)
 	}
 }
-
 
 // handleLoginMessage 处理登录消息
 //
@@ -1003,17 +1020,39 @@ func (c *Client) handleLoggerMessage(ctx context.Context, message []byte) {
 //   - registerClient() 方法 - 注册新连接时关闭旧连接
 //   - readPump() 方法 - 连接断开时调用 unregisterClient 间接调用此函数
 func (c *Client) close(ctx context.Context) {
-	// 关闭发送消息通道
-	close(c.sendChan)
-	// 关闭WebSocket连接
-	if err := c.conn.Close(); err != nil {
-		g.Log().Errorf(ctx, "关闭WebSocket连接失败: %v", err)
-	}
+	c.closeOnce.Do(func() {
+		// 关闭发送消息通道
+		close(c.sendChan)
+		// 关闭WebSocket连接
+		if err := c.conn.Close(); err != nil {
+			g.Log().Errorf(ctx, "关闭WebSocket连接失败: %v", err)
+		}
 
-	// 取消连接级别的上下文
-	if c.cancel != nil {
-		c.cancel()
-	}
+		// 取消连接级别的上下文
+		if c.cancel != nil {
+			c.cancel()
+		}
 
-	g.Log().Infof(ctx, "客户端连接已关闭: node_id=%s", c.nodeID)
+		g.Log().Infof(ctx, "客户端连接已关闭: node_id=%s", c.nodeID)
+	})
+}
+
+// Cleanup 在服务关闭时释放所有 WebSocket 客户端连接并清空 pendingCleanups，避免资源泄漏
+//
+// 业务逻辑：优雅关闭时由 cmd 调用，先清空 clients 与 pendingCleanups 映射表，再关闭每个连接，
+// 这样 readPump 的 defer 中调用的 unregisterClient 将发现客户端已不在 map 中而不再重复操作。
+func (ws *WebSocketServer) Cleanup(ctx context.Context) {
+	ws.mu.Lock()
+	clients := make([]*Client, 0, len(ws.clients))
+	for _, c := range ws.clients {
+		clients = append(clients, c)
+	}
+	ws.clients = make(map[string]*Client)
+	ws.pendingCleanups = make(map[string]chan struct{})
+	ws.mu.Unlock()
+
+	for _, c := range clients {
+		c.close(ctx)
+	}
+	g.Log().Infof(ctx, "WebSocket 服务已清理: 已关闭 %d 个客户端", len(clients))
 }

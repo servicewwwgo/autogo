@@ -32,6 +32,6 @@ import (
 // 相关代码：
 //   - api/hello/v1/hello.go - HelloReq和HelloRes结构体定义
 func (c *ControllerV1) Hello(ctx context.Context, req *v1.HelloReq) (res *v1.HelloRes, err error) {
-	g.RequestFromCtx(ctx).Response.Writeln("Hello World! v1.0.0")
+	g.RequestFromCtx(ctx).Response.Writeln("Hello World! v1.1.2")
 	return
 }
